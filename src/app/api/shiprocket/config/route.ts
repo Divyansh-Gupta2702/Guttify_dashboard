@@ -1,0 +1,85 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSession } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { connectShiprocket } from "@/lib/shiprocket";
+
+export async function GET() {
+  const auth = await requireSession(["MANAGER"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
+  const cfg = await prisma.shiprocketConfig.findUnique({ where: { id: 1 } });
+  const envEmail = process.env.SHIPROCKET_EMAIL?.trim() || "";
+  const envPassword = process.env.SHIPROCKET_PASSWORD || "";
+  const envPickup = process.env.SHIPROCKET_PICKUP_POSTCODE?.trim() || "";
+
+  const envConfigured = Boolean(envEmail && envPassword);
+  const dbConfigured = Boolean(cfg?.email && cfg?.password);
+
+  return NextResponse.json({
+    connected: envConfigured || dbConfigured,
+    source: envConfigured ? "ENV" : dbConfigured ? "SETTINGS" : null,
+    email: envConfigured ? envEmail : cfg?.email ?? null,
+    pickupPostcode:
+      (envConfigured ? envPickup : cfg?.pickupPostcode) ||
+      envPickup ||
+      cfg?.pickupPostcode ||
+      "110030",
+    tokenFetchedAt: cfg?.tokenFetchedAt?.toISOString() ?? null,
+  });
+}
+
+const connectSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+  pickupPostcode: z.string().regex(/^[1-9][0-9]{5}$/, "Enter a valid 6-digit pickup pincode."),
+});
+
+export async function POST(request: Request) {
+  const auth = await requireSession(["MANAGER"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
+  const json = await request.json();
+  const parsed = connectSchema.safeParse(json);
+  if (!parsed.success) {
+    return NextResponse.json(
+      {
+        error:
+          parsed.error.issues[0]?.message ||
+          "Valid Shiprocket API email, password, and 6-digit pickup pincode are required.",
+      },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const result = await connectShiprocket(parsed.data);
+    return NextResponse.json({
+      connected: true,
+      email: result.email,
+      pickupPostcode: result.pickupPostcode,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to authenticate with Shiprocket.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function DELETE() {
+  const auth = await requireSession(["MANAGER"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
+  await prisma.shiprocketConfig.upsert({
+    where: { id: 1 },
+    update: {
+      email: null,
+      password: null,
+      token: null,
+      tokenFetchedAt: null,
+    },
+    create: { id: 1 },
+  });
+
+  return NextResponse.json({ ok: true });
+}

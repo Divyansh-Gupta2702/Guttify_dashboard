@@ -1,0 +1,863 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Mail,
+  Pencil,
+  Phone,
+  PhoneCall,
+  Plus,
+  Search,
+  Send,
+  Sparkles,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { AppShell, ClientUser } from "@/components/AppShell";
+import { PlaceOrderForm, PlaceOrderPayload } from "@/components/PlaceOrderForm";
+import { LeadStatusBadge, OrderStatusBadge } from "@/components/StatusBadge";
+import { LEAD_STATUS_LABELS, LEAD_STATUSES } from "@/lib/constants";
+
+interface AgentSummary {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
+}
+
+interface LeadListItem {
+  id: string;
+  source: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  campaignName: string | null;
+  formName: string | null;
+  city: string | null;
+  notes: string | null;
+  status: string;
+  assignedAgentId: string | null;
+  assignedAgent: { id: string; name: string; email: string } | null;
+  receivedAt: string;
+  order: {
+    id: string;
+    status: string;
+    productName: string;
+    quantity: number;
+    totalAmount: number;
+    trackingNumber: string | null;
+  } | null;
+  _count: { callLogs: number };
+}
+
+interface LeadDetail extends LeadListItem {
+  rawEmailSnippet: string | null;
+  callLogs: Array<{
+    id: string;
+    outcome: string;
+    notes: string | null;
+    calledAt: string;
+    agent: { id: string; name: string };
+  }>;
+  order: {
+    id: string;
+    status: string;
+    productName: string;
+    quantity: number;
+    totalAmount: number;
+    shippingAddress: string;
+    shippingCity?: string | null;
+    shippingState?: string | null;
+    shippingPincode?: string | null;
+    courierName: string | null;
+    trackingNumber: string | null;
+    items?: Array<{
+      id: string;
+      productId?: string | null;
+      productName: string;
+      quantity: number;
+      unitPrice: number;
+      lineTotal: number;
+    }>;
+  } | null;
+}
+
+function LeadsContent({ user }: { user: ClientUser }) {
+  const [leads, setLeads] = useState<LeadListItem[]>([]);
+  const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [agentFilter, setAgentFilter] = useState("");
+  const [search, setSearch] = useState("");
+
+  const [selectedLead, setSelectedLead] = useState<LeadDetail | null>(null);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+
+  // Call update form
+  const [callStatus, setCallStatus] = useState("CONTACTED");
+  const [callNotes, setCallNotes] = useState("");
+  const [savingCall, setSavingCall] = useState(false);
+
+  // Order submission & edit state
+  const [showOrderForm, setShowOrderForm] = useState(false);
+  const [editingOrder, setEditingOrder] = useState(false);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
+
+  // Add lead modal
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newPhone, setNewPhone] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newCity, setNewCity] = useState("");
+  const [newCampaign, setNewCampaign] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
+
+  const loadLeads = useCallback(async () => {
+    setLoading(true);
+    const params = new URLSearchParams();
+    if (statusFilter !== "ALL") params.set("status", statusFilter);
+    if (agentFilter) params.set("agentId", agentFilter);
+    if (search.trim()) params.set("search", search.trim());
+
+    const res = await fetch(`/api/leads?${params.toString()}`);
+    if (res.ok) {
+      const json = await res.json();
+      setLeads(json.leads);
+    }
+    setLoading(false);
+  }, [statusFilter, agentFilter, search]);
+
+  useEffect(() => {
+    loadLeads();
+  }, [loadLeads]);
+
+  useEffect(() => {
+    if (user.role === "MANAGER") {
+      fetch("/api/agents").then(async (res) => {
+        if (res.ok) {
+          const json = await res.json();
+          setAgents(json.agents);
+        }
+      });
+    }
+  }, [user.role]);
+
+  async function openLead(id: string, openOrderInitially = false) {
+    setDrawerLoading(true);
+    setDrawerError(null);
+    setShowOrderForm(openOrderInitially);
+    setEditingOrder(false);
+    const res = await fetch(`/api/leads/${id}`);
+    if (res.ok) {
+      const json = await res.json();
+      setSelectedLead(json.lead);
+      setCallStatus(
+        json.lead.status === "ASSIGNED" || json.lead.status === "NEW"
+          ? "CONTACTED"
+          : json.lead.status
+      );
+      setCallNotes("");
+    }
+    setDrawerLoading(false);
+  }
+
+  async function handleUpdateCallStatus(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedLead) return;
+    setDrawerError(null);
+    setSavingCall(true);
+    const res = await fetch(`/api/leads/${selectedLead.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: callStatus,
+        callNotes,
+      }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setSelectedLead(json.lead);
+      setCallNotes("");
+      setToast("Call status & notes saved.");
+      await loadLeads();
+    } else {
+      setDrawerError(json.error || "Failed to update call status.");
+    }
+    setSavingCall(false);
+  }
+
+  async function handleSubmitOrder(payload: PlaceOrderPayload) {
+    if (!selectedLead) return;
+    setDrawerError(null);
+    setSavingCall(true);
+    const isEdit = Boolean(selectedLead.order);
+    const summaryLabel = payload.items
+      .map((i) => `${i.productName} ×${i.quantity}`)
+      .join(", ");
+    const res = await fetch(`/api/leads/${selectedLead.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: "ORDER_SUBMITTED",
+        callNotes:
+          callNotes ||
+          `${isEdit ? "Order details updated" : "Order placed"}: ${summaryLabel}`,
+        order: payload,
+      }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setSelectedLead(json.lead);
+      setShowOrderForm(false);
+      setEditingOrder(false);
+      setCallNotes("");
+      setToast(
+        isEdit
+          ? "Order details updated!"
+          : "Order placed and sent to Manager for confirmation & dispatch!"
+      );
+      await loadLeads();
+    } else {
+      setDrawerError(json.error || "Failed to place order.");
+    }
+    setSavingCall(false);
+  }
+
+  async function handleReassign(agentId: string) {
+    if (!selectedLead) return;
+    const res = await fetch(`/api/leads/${selectedLead.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        assignedAgentId: agentId || null,
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      setSelectedLead(json.lead);
+      setToast("Lead reassigned.");
+      await loadLeads();
+    }
+  }
+
+  async function handleSimulateThree() {
+    const res = await fetch("/api/leads/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "batch", count: 3 }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      setToast(`Simulated & distributed ${json.leadsCreated} Meta leads.`);
+      await loadLeads();
+    }
+  }
+
+  async function handleCreateManualLead(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/leads", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: newName,
+        phone: newPhone,
+        email: newEmail,
+        city: newCity,
+        campaignName: newCampaign,
+      }),
+    });
+    if (res.ok) {
+      setShowAddModal(false);
+      setNewName("");
+      setNewPhone("");
+      setNewEmail("");
+      setNewCity("");
+      setNewCampaign("");
+      setToast("Lead created and auto-assigned via Round-Robin.");
+      await loadLeads();
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            {user.role === "MANAGER" ? "Leads & Distribution" : "My Call Queue"}
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">
+            {user.role === "MANAGER"
+              ? "All incoming Meta leads from Gmail, assigned to agents via round-robin."
+              : "Call your assigned leads, log outcomes, and submit confirmed orders to the manager."}
+          </p>
+        </div>
+
+        {user.role === "MANAGER" && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => setShowAddModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Lead
+            </button>
+            <button
+              onClick={handleSimulateThree}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Simulate 3 Leads
+            </button>
+          </div>
+        )}
+      </div>
+
+      {toast && (
+        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4" />
+            {toast}
+          </span>
+          <button onClick={() => setToast(null)} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Filters */}
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by name, phone, city, or campaign..."
+            className="w-full rounded-lg border border-slate-200 py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500"
+          />
+        </div>
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
+        >
+          <option value="ALL">All Statuses</option>
+          {LEAD_STATUSES.map((st) => (
+            <option key={st} value={st}>
+              {LEAD_STATUS_LABELS[st]}
+            </option>
+          ))}
+        </select>
+
+        {user.role === "MANAGER" && (
+          <select
+            value={agentFilter}
+            onChange={(e) => setAgentFilter(e.target.value)}
+            className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
+          >
+            <option value="">All Agents</option>
+            <option value="UNASSIGNED">Unassigned Only</option>
+            {agents.map((ag) => (
+              <option key={ag.id} value={ag.id}>
+                {ag.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {/* Leads Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs font-semibold text-slate-500 uppercase">
+              <tr>
+                <th className="px-5 py-3">Lead Contact</th>
+                <th className="px-4 py-3">Campaign / Source</th>
+                <th className="px-4 py-3">Assigned Agent</th>
+                <th className="px-4 py-3">Lead Status</th>
+                <th className="px-4 py-3">Order Status</th>
+                <th className="px-5 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {leads.map((lead) => (
+                <tr
+                  key={lead.id}
+                  onClick={() => openLead(lead.id)}
+                  className="cursor-pointer transition hover:bg-indigo-50/40"
+                >
+                  <td className="px-5 py-3.5">
+                    <div className="font-semibold text-slate-900">{lead.name}</div>
+                    <div className="text-xs text-slate-500">
+                      {lead.phone} {lead.city ? `• ${lead.city}` : ""}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="text-xs font-medium text-slate-800">
+                      {lead.campaignName || "Direct / General"}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {lead.source} • {new Date(lead.receivedAt).toLocaleDateString()}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3.5 text-xs font-medium text-slate-700">
+                    {lead.assignedAgent?.name ?? (
+                      <span className="text-amber-600">Unassigned</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <LeadStatusBadge status={lead.status} />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    {lead.order ? (
+                      <OrderStatusBadge status={lead.order.status} />
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    )}
+                  </td>
+                  <td className="px-5 py-3.5 text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      {!lead.order && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openLead(lead.id, true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          <Send className="h-3 w-3" /> Place Order
+                        </button>
+                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openLead(lead.id, false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <PhoneCall className="h-3.5 w-3.5" /> Call / Log
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!loading && leads.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-5 py-10 text-center text-sm text-slate-500"
+                  >
+                    No leads match the current filters.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Lead Call & Order Drawer */}
+      {(selectedLead || drawerLoading) && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]">
+          <div className="flex h-full w-full max-w-lg flex-col overflow-y-auto bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {selectedLead?.name ?? "Loading..."}
+                </h2>
+                {selectedLead && (
+                  <p className="text-xs text-slate-500">
+                    {selectedLead.campaignName || "Meta Lead"} •{" "}
+                    {selectedLead.city || "No city"}
+                  </p>
+                )}
+              </div>
+              <button
+                onClick={() => setSelectedLead(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {selectedLead && (
+              <div className="space-y-6 p-6">
+                {drawerError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                    {drawerError}
+                  </div>
+                )}
+
+                {/* Quick Call & Contact Card */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-500 uppercase">
+                        Phone Number
+                      </div>
+                      <div className="mt-0.5 text-base font-bold text-slate-900">
+                        {selectedLead.phone}
+                      </div>
+                      {selectedLead.email && (
+                        <div className="mt-1 flex items-center gap-1 text-xs text-slate-600">
+                          <Mail className="h-3.5 w-3.5" />
+                          {selectedLead.email}
+                        </div>
+                      )}
+                    </div>
+                    <a
+                      href={`tel:${selectedLead.phone}`}
+                      className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+                    >
+                      <Phone className="h-3.5 w-3.5" /> Call Lead
+                    </a>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+                    <LeadStatusBadge status={selectedLead.status} />
+                    {selectedLead.order && (
+                      <OrderStatusBadge status={selectedLead.order.status} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Manager Reassignment */}
+                {user.role === "MANAGER" && (
+                  <div>
+                    <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                      <UserPlus className="h-3.5 w-3.5" /> Assigned Calling Agent
+                    </label>
+                    <select
+                      value={selectedLead.assignedAgentId ?? ""}
+                      onChange={(e) => handleReassign(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                    >
+                      <option value="">Unassigned</option>
+                      {agents.map((ag) => (
+                        <option key={ag.id} value={ag.id}>
+                          {ag.name} {ag.isActive ? "" : "(Paused)"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Existing Order Summary if already submitted */}
+                {selectedLead.order && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-emerald-900">
+                      <span>Order Submitted to Manager</span>
+                      <div className="flex items-center gap-2">
+                        <OrderStatusBadge status={selectedLead.order.status} />
+                        {user.role === "AGENT" &&
+                          selectedLead.order.status !== "DISPATCHED" &&
+                          selectedLead.order.status !== "CANCELLED" && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingOrder((v) => !v)}
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            {editingOrder ? "Cancel Edit" : "Edit Order"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {editingOrder ? (
+                      <div className="mt-3 border-t border-emerald-200 pt-3">
+                        <PlaceOrderForm
+                          key={selectedLead.order.id + "-edit"}
+                          onSubmit={handleSubmitOrder}
+                          submitting={savingCall}
+                          submitLabel="Save Updated Order Details"
+                          initialValue={{
+                            items:
+                              selectedLead.order.items &&
+                              selectedLead.order.items.length > 0
+                                ? selectedLead.order.items.map((i) => ({
+                                    productId: i.productId ?? undefined,
+                                    productName: i.productName,
+                                    quantity: i.quantity,
+                                    unitPrice: i.unitPrice,
+                                  }))
+                                : [
+                                    {
+                                      productName: selectedLead.order.productName,
+                                      quantity: selectedLead.order.quantity,
+                                      unitPrice: Number(
+                                        (
+                                          selectedLead.order.totalAmount /
+                                          Math.max(1, selectedLead.order.quantity)
+                                        ).toFixed(2)
+                                      ),
+                                    },
+                                  ],
+                            totalAmount: selectedLead.order.totalAmount,
+                            shippingAddress: selectedLead.order.shippingAddress,
+                            shippingCity:
+                              selectedLead.order.shippingCity ?? undefined,
+                            shippingState:
+                              selectedLead.order.shippingState ?? undefined,
+                            shippingPincode:
+                              selectedLead.order.shippingPincode ?? undefined,
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="mt-2 space-y-1 text-emerald-900">
+                        {selectedLead.order.items &&
+                        selectedLead.order.items.length > 0 ? (
+                          <ul className="space-y-1">
+                            {selectedLead.order.items.map((item) => (
+                              <li
+                                key={item.id}
+                                className="flex justify-between gap-2"
+                              >
+                                <span className="font-semibold">
+                                  {item.productName} × {item.quantity}
+                                </span>
+                                <span>
+                                  ₹{item.lineTotal.toLocaleString("en-IN")}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <div>
+                            Product:{" "}
+                            <span className="font-semibold">
+                              {selectedLead.order.productName} ×{" "}
+                              {selectedLead.order.quantity}
+                            </span>
+                          </div>
+                        )}
+                        <div>
+                          Total Amount:{" "}
+                          <span className="font-semibold">
+                            ₹
+                            {selectedLead.order.totalAmount.toLocaleString(
+                              "en-IN"
+                            )}
+                          </span>
+                        </div>
+                        <div>
+                          Address: {selectedLead.order.shippingAddress}
+                          {[
+                            selectedLead.order.shippingCity,
+                            selectedLead.order.shippingState,
+                            selectedLead.order.shippingPincode,
+                          ]
+                            .filter(Boolean)
+                            .join(", ")
+                            ? ` (${[
+                                selectedLead.order.shippingCity,
+                                selectedLead.order.shippingState,
+                                selectedLead.order.shippingPincode,
+                              ]
+                                .filter(Boolean)
+                                .join(", ")})`
+                            : ""}
+                        </div>
+                        {selectedLead.order.trackingNumber && (
+                          <div>
+                            Dispatch: {selectedLead.order.courierName} (
+                            {selectedLead.order.trackingNumber})
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Call Status Update Form */}
+                <form
+                  onSubmit={handleUpdateCallStatus}
+                  className="space-y-3 rounded-xl border border-slate-200 p-4"
+                >
+                  <div className="text-xs font-bold tracking-wide text-slate-700 uppercase">
+                    Update Call Status
+                  </div>
+                  <select
+                    value={callStatus}
+                    onChange={(e) => setCallStatus(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                  >
+                    <option value="CONTACTED">Contacted</option>
+                    <option value="NO_ANSWER">No Answer</option>
+                    <option value="CALLBACK_SCHEDULED">Callback Scheduled</option>
+                    <option value="NOT_INTERESTED">Not Interested</option>
+                  </select>
+                  <textarea
+                    rows={2}
+                    value={callNotes}
+                    onChange={(e) => setCallNotes(e.target.value)}
+                    placeholder="Call notes (e.g. asked to call back at 5 PM)..."
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingCall}
+                      className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Save Call Update
+                    </button>
+                    {!selectedLead.order && (
+                      <button
+                        type="button"
+                        onClick={() => setShowOrderForm((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {showOrderForm ? "Hide Place Order Form" : "Place Order"}
+                      </button>
+                    )}
+                  </div>
+                </form>
+
+                {/* Submit Order Form */}
+                {showOrderForm && !selectedLead.order && (
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+                    <PlaceOrderForm
+                      onSubmit={handleSubmitOrder}
+                      submitting={savingCall}
+                    />
+                  </div>
+                )}
+
+                {/* Call History */}
+                <div>
+                  <div className="mb-2 text-xs font-bold tracking-wide text-slate-500 uppercase">
+                    Call Activity Log
+                  </div>
+                  <div className="space-y-2">
+                    {selectedLead.callLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-slate-800">
+                            {log.agent.name} •{" "}
+                            {LEAD_STATUS_LABELS[log.outcome as keyof typeof LEAD_STATUS_LABELS] ??
+                              log.outcome}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {new Date(log.calledAt).toLocaleString()}
+                          </span>
+                        </div>
+                        {log.notes && (
+                          <p className="mt-1 text-slate-600">{log.notes}</p>
+                        )}
+                      </div>
+                    ))}
+                    {selectedLead.callLogs.length === 0 && (
+                      <div className="text-xs text-slate-400">
+                        No calls logged yet.
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Raw Scraped Email */}
+                {selectedLead.rawEmailSnippet && (
+                  <div>
+                    <div className="mb-1.5 text-xs font-bold tracking-wide text-slate-500 uppercase">
+                      Scraped Email Payload
+                    </div>
+                    <pre className="max-h-40 overflow-auto rounded-lg bg-slate-900 p-3 text-[11px] whitespace-pre-wrap text-slate-200">
+                      {selectedLead.rawEmailSnippet}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Manual Add Lead Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <form
+            onSubmit={handleCreateManualLead}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                Add Lead Manually
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Full Name *"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+            />
+            <input
+              type="text"
+              required
+              value={newPhone}
+              onChange={(e) => setNewPhone(e.target.value)}
+              placeholder="Phone Number *"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+            />
+            <input
+              type="email"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="Email (optional)"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={newCity}
+                onChange={(e) => setNewCity(e.target.value)}
+                placeholder="City"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+              />
+              <input
+                type="text"
+                value={newCampaign}
+                onChange={(e) => setNewCampaign(e.target.value)}
+                placeholder="Campaign Name"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                Create &amp; Auto-Assign
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function LeadsPage() {
+  return <AppShell>{(user) => <LeadsContent user={user} />}</AppShell>;
+}

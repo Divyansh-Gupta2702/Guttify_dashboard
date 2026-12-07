@@ -1,0 +1,1085 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Clock,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Link2,
+  Mail,
+  MapPin,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  XCircle,
+} from "lucide-react";
+import { AppShell, ClientUser } from "@/components/AppShell";
+
+interface GmailStatus {
+  oauthConfigured: boolean;
+  connected: boolean;
+  authMethod: "IMAP" | "OAUTH2" | null;
+  emailAddress: string | null;
+  searchQuery: string;
+  lastSyncedAt: string | null;
+  syncLogs: Array<{
+    id: string;
+    triggeredBy: string;
+    messagesScanned: number;
+    leadsCreated: number;
+    duplicatesSkipped: number;
+    errors: string | null;
+    createdAt: string;
+  }>;
+}
+
+interface AgentRow {
+  id: string;
+  name: string;
+  email: string | null;
+  registeredIp: string | null;
+  lastLoginIp: string | null;
+  approvalStatus: "PENDING" | "APPROVED" | "REJECTED";
+  isActive: boolean;
+  leadsAllowed: number | null;
+  dailyTargetAmount: number;
+  _count: { assignedLeads: number; submittedOrders: number };
+}
+
+function SettingsContent({ user }: { user: ClientUser }) {
+  const [gmail, setGmail] = useState<GmailStatus | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [connectionTab, setConnectionTab] = useState<"IMAP" | "OAUTH2">("IMAP");
+  const [imapEmail, setImapEmail] = useState("");
+  const [imapPassword, setImapPassword] = useState("");
+  const [showPass, setShowPass] = useState(false);
+
+  const [agents, setAgents] = useState<AgentRow[]>([]);
+  const [toast, setToast] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Raw email simulator state
+  const [rawSubject, setRawSubject] = useState(
+    "New lead: Vikram Desai - Meta Summer Campaign"
+  );
+  const [rawBody, setRawBody] = useState(
+    [
+      "Full Name: Vikram Desai",
+      "Phone Number: +91 9899001122",
+      "Email: vikram.desai@example.com",
+      "City: Ahmedabad",
+      "Campaign Name: Meta_Summer_Wellness_2026",
+      "Form Name: Instant Order Inquiry Form",
+      "Notes: Call after 2 PM",
+    ].join("\n")
+  );
+
+  // New agent form
+  const [agentName, setAgentName] = useState("");
+  const [agentEmail, setAgentEmail] = useState("");
+  const [agentPassword, setAgentPassword] = useState("Demo@123");
+  const [agentLeadsAllowed, setAgentLeadsAllowed] = useState("");
+  const [agentDailyTarget, setAgentDailyTarget] = useState("5000");
+
+  // Inline agent edits: { [agentId]: { leadsAllowed: string; dailyTarget: string } }
+  const [agentEdits, setAgentEdits] = useState<
+    Record<string, { leadsAllowed: string; dailyTarget: string }>
+  >({});
+  const [serverPrivateIps, setServerPrivateIps] = useState<string[]>([]);
+
+  // Shiprocket pincode validation config
+  const [srConnected, setSrConnected] = useState(false);
+  const [srSource, setSrSource] = useState<"ENV" | "SETTINGS" | null>(null);
+  const [srEmail, setSrEmail] = useState("");
+  const [srPassword, setSrPassword] = useState("");
+  const [srPickup, setSrPickup] = useState("110030");
+
+  const loadAll = useCallback(async () => {
+    const [gRes, aRes, ipRes, srRes] = await Promise.all([
+      fetch("/api/gmail/status"),
+      fetch("/api/agents"),
+      fetch("/api/auth/my-ip"),
+      fetch("/api/shiprocket/config"),
+    ]);
+    if (srRes.ok) {
+      const srJson = await srRes.json();
+      setSrConnected(Boolean(srJson.connected));
+      setSrSource(srJson.source ?? null);
+      if (srJson.email && !srEmail) setSrEmail(srJson.email);
+      if (srJson.pickupPostcode) setSrPickup(srJson.pickupPostcode);
+    }
+    if (ipRes.ok) {
+      const ipJson = await ipRes.json();
+      setServerPrivateIps(ipJson.serverPrivateIps ?? []);
+    }
+    if (gRes.ok) {
+      const gJson = (await gRes.json()) as GmailStatus;
+      setGmail(gJson);
+      setSearchQuery(gJson.searchQuery);
+      if (gJson.emailAddress && !imapEmail) {
+        setImapEmail(gJson.emailAddress);
+      }
+    }
+    if (aRes.ok) {
+      const aJson = await aRes.json();
+      const list = aJson.agents as AgentRow[];
+      setAgents(list);
+      const draft: Record<string, { leadsAllowed: string; dailyTarget: string }> = {};
+      for (const ag of list) {
+        draft[ag.id] = {
+          leadsAllowed: ag.leadsAllowed === null ? "" : String(ag.leadsAllowed),
+          dailyTarget: String(ag.dailyTargetAmount ?? 5000),
+        };
+      }
+      setAgentEdits(draft);
+    }
+  }, [imapEmail, srEmail]);
+
+  useEffect(() => {
+    if (user.role === "MANAGER") {
+      loadAll();
+    }
+  }, [user.role, loadAll]);
+
+  if (user.role !== "MANAGER") {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm font-medium text-amber-800">
+        Only Managers can configure Gmail scraping and agent rosters.
+      </div>
+    );
+  }
+
+  async function handleConnectImap(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setToast(null);
+    try {
+      const res = await fetch("/api/gmail/imap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          emailAddress: imapEmail,
+          appPassword: imapPassword,
+          searchQuery,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error || "Failed to connect via IMAP.",
+        });
+      } else {
+        setImapPassword("");
+        setToast({
+          type: "success",
+          text: `Connected to ${json.emailAddress} via Gmail IMAP! Click "Scrape Gmail Now" to pull leads.`,
+        });
+        await loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConnectOAuth() {
+    const res = await fetch("/api/gmail/auth-url");
+    const json = await res.json();
+    if (!json.configured || !json.url) {
+      setToast({
+        type: "error",
+        text:
+          json.message ||
+          "Google OAuth2 Client ID (.apps.googleusercontent.com) is not set in .env.",
+      });
+      return;
+    }
+    window.location.href = json.url;
+  }
+
+  async function handleSaveQuery(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/gmail/status", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ searchQuery }),
+    });
+    if (res.ok) {
+      setToast({ type: "success", text: "Gmail search query updated." });
+      await loadAll();
+    }
+  }
+
+  async function handleSyncNow() {
+    setBusy(true);
+    setToast(null);
+    try {
+      const res = await fetch("/api/gmail/sync", { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({ type: "error", text: json.error || "Gmail sync failed." });
+      } else {
+        setToast({
+          type: "success",
+          text: `Scanned ${json.messagesScanned} emails, created ${json.leadsCreated} new leads (${json.duplicatesSkipped} duplicates skipped).`,
+        });
+        await loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConnectShiprocket(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setToast(null);
+    try {
+      const res = await fetch("/api/shiprocket/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: srEmail,
+          password: srPassword,
+          pickupPostcode: srPickup,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error || "Shiprocket authentication failed.",
+        });
+      } else {
+        setSrPassword("");
+        setToast({
+          type: "success",
+          text: `Shiprocket connected (${json.email}) for delivery pincode validation!`,
+        });
+        await loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDisconnectShiprocket() {
+    await fetch("/api/shiprocket/config", { method: "DELETE" });
+    setSrConnected(false);
+    setToast({ type: "success", text: "Shiprocket disconnected." });
+    await loadAll();
+  }
+
+  async function handleDisconnect() {
+    await fetch("/api/gmail/status", { method: "DELETE" });
+    setToast({ type: "success", text: "Gmail disconnected." });
+    await loadAll();
+  }
+
+  async function handleIngestRawEmail(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/leads/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "raw",
+          subject: rawSubject,
+          body: rawBody,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error || "Failed to parse email.",
+        });
+      } else {
+        const assignedTo = json.leads[0]?.assignedAgentName || "Unassigned";
+        setToast({
+          type: "success",
+          text: `Parsed Meta Lead email & assigned to ${assignedTo} via Round-Robin!`,
+        });
+        await loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateAgent(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/agents", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: agentName,
+        email: agentEmail,
+        password: agentPassword,
+        leadsAllowed:
+          agentLeadsAllowed.trim() === "" ? null : Number(agentLeadsAllowed),
+        dailyTargetAmount:
+          agentDailyTarget.trim() === "" ? 5000 : Number(agentDailyTarget),
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setToast({ type: "error", text: json.error || "Failed to add agent" });
+      return;
+    }
+    setAgentName("");
+    setAgentEmail("");
+    setAgentLeadsAllowed("");
+    setAgentDailyTarget("5000");
+    setToast({
+      type: "success",
+      text: `Added calling agent ${json.agent.name} to Round-Robin pool.`,
+    });
+    await loadAll();
+  }
+
+  async function handleSaveAgentLimits(agent: AgentRow) {
+    const draft = agentEdits[agent.id];
+    if (!draft) return;
+    const leadsAllowed =
+      draft.leadsAllowed.trim() === "" ? null : Number(draft.leadsAllowed);
+    const dailyTargetAmount =
+      draft.dailyTarget.trim() === "" ? 0 : Number(draft.dailyTarget);
+
+    if (leadsAllowed !== null && (!Number.isInteger(leadsAllowed) || leadsAllowed < 0)) {
+      setToast({ type: "error", text: "Leads allowed must be a whole number (0 or higher), or blank for unlimited." });
+      return;
+    }
+    if (!Number.isFinite(dailyTargetAmount) || dailyTargetAmount < 0) {
+      setToast({ type: "error", text: "Daily target must be 0 or higher." });
+      return;
+    }
+
+    const res = await fetch(`/api/agents/${agent.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ leadsAllowed, dailyTargetAmount }),
+    });
+    if (res.ok) {
+      setToast({
+        type: "success",
+        text: `Updated limits & daily target for ${agent.name}.`,
+      });
+      await loadAll();
+    }
+  }
+
+  async function handleToggleAgent(agent: AgentRow) {
+    const res = await fetch(`/api/agents/${agent.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isActive: !agent.isActive }),
+    });
+    if (res.ok) {
+      await loadAll();
+    }
+  }
+
+  async function handleApproval(
+    agent: AgentRow,
+    approvalStatus: "APPROVED" | "REJECTED"
+  ) {
+    const res = await fetch(`/api/agents/${agent.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approvalStatus }),
+    });
+    if (res.ok) {
+      setToast({
+        type: "success",
+        text:
+          approvalStatus === "APPROVED"
+            ? `Approved ${agent.name} (${agent.registeredIp ?? agent.email}) and added to Round-Robin pool.`
+            : `Declined registration for ${agent.name}.`,
+      });
+      await loadAll();
+    }
+  }
+
+  async function handleDeleteAgent(agent: AgentRow) {
+    const res = await fetch(`/api/agents/${agent.id}`, { method: "DELETE" });
+    const json = await res.json();
+    if (!res.ok) {
+      setToast({ type: "error", text: json.error || "Cannot remove agent" });
+      return;
+    }
+    setToast({ type: "success", text: `Removed ${agent.name}.` });
+    await loadAll();
+  }
+
+  const pendingAgents = agents.filter((a) => a.approvalStatus === "PENDING");
+  const rosterAgents = agents.filter((a) => a.approvalStatus !== "PENDING");
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          Gmail Scraper, Email Simulator &amp; Agents
+        </h1>
+        <p className="mt-0.5 text-sm text-slate-500">
+          Connect your Gmail inbox via App Password (IMAP) or OAuth2, test raw Meta lead email parsing, and manage active round-robin agents.
+        </p>
+      </div>
+
+      {toast && (
+        <div
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-medium ${
+            toast.type === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {toast.text}
+          </span>
+          <button onClick={() => setToast(null)} className="ml-4 underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* Gmail Connection Card */}
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="rounded-lg bg-indigo-50 p-2 text-indigo-600">
+                <Mail className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Gmail Inbox Connection
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {gmail?.connected
+                    ? `Connected as ${gmail.emailAddress} (${gmail.authMethod})`
+                    : "Choose IMAP (App Password) or Google OAuth2"}
+                </p>
+              </div>
+            </div>
+
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                gmail?.connected
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              {gmail?.connected ? "Connected" : "Disconnected"}
+            </span>
+          </div>
+
+          {/* Method Tabs */}
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+            <button
+              type="button"
+              onClick={() => setConnectionTab("IMAP")}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                connectionTab === "IMAP"
+                  ? "bg-white text-indigo-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              IMAP (Email + App Password)
+            </button>
+            <button
+              type="button"
+              onClick={() => setConnectionTab("OAUTH2")}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                connectionTab === "OAUTH2"
+                  ? "bg-white text-indigo-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Google OAuth 2.0
+            </button>
+          </div>
+
+          {connectionTab === "IMAP" ? (
+            <form onSubmit={handleConnectImap} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Gmail Address
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={imapEmail}
+                  onChange={(e) => setImapEmail(e.target.value)}
+                  placeholder="you@gmail.com"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  16-Character Gmail App Password
+                </label>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type={showPass ? "text" : "password"}
+                    required
+                    value={imapPassword}
+                    onChange={(e) => setImapPassword(e.target.value)}
+                    placeholder="xxxx xxxx xxxx xxxx"
+                    className="w-full rounded-lg border border-slate-200 py-2 pr-9 pl-8 text-xs outline-none focus:border-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((v) => !v)}
+                    className="absolute top-2 right-2.5 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPass ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Connects securely to imap.gmail.com:993 (TLS). Enable IMAP in Gmail settings and generate an App Password under Google Account → Security.
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {busy ? "Verifying..." : "Verify & Connect Gmail (IMAP)"}
+              </button>
+            </form>
+          ) : (
+            <div className="space-y-3 rounded-lg border border-slate-100 bg-slate-50 p-3 text-xs text-slate-600">
+              <p>
+                {gmail?.oauthConfigured
+                  ? "Google Cloud OAuth2 credentials detected in .env."
+                  : "Requires a Google Cloud OAuth2 Client ID (.apps.googleusercontent.com) and Client Secret in .env."}
+              </p>
+              <button
+                type="button"
+                onClick={handleConnectOAuth}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                Connect with Google OAuth2
+              </button>
+            </div>
+          )}
+
+          {/* Shared Search Query & Sync Actions */}
+          <form
+            onSubmit={handleSaveQuery}
+            className="space-y-2 border-t border-slate-100 pt-3"
+          >
+            <label className="block text-xs font-semibold text-slate-700">
+              Gmail Search Filter Query
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+              />
+              <button
+                type="submit"
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Save Query
+              </button>
+            </div>
+          </form>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={handleSyncNow}
+              disabled={busy || !gmail?.connected}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+              Scrape Gmail Now
+            </button>
+            {gmail?.connected && (
+              <button
+                onClick={handleDisconnect}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Disconnect
+              </button>
+            )}
+          </div>
+
+          {gmail?.lastSyncedAt && (
+            <div className="text-[11px] text-slate-400">
+              Last synced: {new Date(gmail.lastSyncedAt).toLocaleString()}
+            </div>
+          )}
+        </div>
+
+        {/* Raw Email Parser & Simulator */}
+        <form
+          onSubmit={handleIngestRawEmail}
+          className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-base font-bold text-slate-900">
+                Test Raw Meta Lead Email Scraper
+              </h2>
+            </div>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setRawSubject("New lead: Vikram Desai - Meta Summer Campaign");
+                  setRawBody(
+                    [
+                      "Full Name: Vikram Desai",
+                      "Phone Number: +91 9899001122",
+                      "Email: vikram.desai@example.com",
+                      "City: Ahmedabad",
+                      "Campaign Name: Meta_Summer_Wellness_2026",
+                      "Form Name: Instant Order Inquiry Form",
+                      "Notes: Call after 2 PM",
+                    ].join("\n")
+                  );
+                }}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Meta Lead Preset
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRawSubject("Assigned Lead: Test One");
+                  setRawBody(
+                    [
+                      "Privyr Alerts (test) <honeysound4@gmail.com>",
+                      "You've been assigned a new lead from Facebook",
+                      "Test One",
+                      "Facebook Lead via LifeChart Ayurveda",
+                      "Campaign: New ad - Ayurveda",
+                      "Adset: New Leads ad set",
+                      "Ad: New Leads ad",
+                      "",
+                      "City: Pune",
+                      "Full Name: Test One",
+                      "Phone Number: +919999900001",
+                    ].join("\n")
+                  );
+                }}
+                className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                Privyr (Test One) Preset
+              </button>
+            </div>
+          </div>
+          <p className="text-xs text-slate-500">
+            Paste any plain-text or HTML Meta Lead email to parse fields and auto-distribute via Round-Robin.
+          </p>
+          <input
+            type="text"
+            value={rawSubject}
+            onChange={(e) => setRawSubject(e.target.value)}
+            placeholder="Email Subject"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+          />
+          <textarea
+            rows={6}
+            value={rawBody}
+            onChange={(e) => setRawBody(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs outline-none focus:border-indigo-500"
+          />
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Parse Email &amp; Distribute Lead
+          </button>
+        </form>
+      </div>
+
+      {/* Shiprocket Pincode Validation Card */}
+      <form
+        onSubmit={handleConnectShiprocket}
+        className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="rounded-lg bg-indigo-50 p-2 text-indigo-600">
+              <MapPin className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Shiprocket Pincode Validation
+              </h2>
+              <p className="text-xs text-slate-500">
+                Uses your Shiprocket API User credentials to verify delivery pincodes when agents place or edit orders.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+              srConnected
+                ? "bg-emerald-50 text-emerald-700"
+                : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {srConnected
+              ? srSource === "ENV"
+                ? "Connected via .env"
+                : "Connected"
+              : "Not Connected"}
+          </span>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Shiprocket API Email
+            </label>
+            <input
+              type="email"
+              required
+              value={srEmail}
+              onChange={(e) => setSrEmail(e.target.value)}
+              placeholder="api-user@company.com"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Shiprocket API Password
+            </label>
+            <input
+              type="password"
+              required
+              value={srPassword}
+              onChange={(e) => setSrPassword(e.target.value)}
+              placeholder="API user password"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Warehouse Pickup Pincode
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              required
+              value={srPickup}
+              onChange={(e) =>
+                setSrPickup(e.target.value.replace(/\D/g, "").slice(0, 6))
+              }
+              placeholder="110030"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            {srConnected ? "Update Shiprocket Credentials" : "Verify & Connect Shiprocket"}
+          </button>
+          {srConnected && (
+            <button
+              type="button"
+              onClick={handleDisconnectShiprocket}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Disconnect
+            </button>
+          )}
+        </div>
+      </form>
+
+      {/* Pending IP Agent Approvals */}
+      {pendingAgents.length > 0 && (
+        <div className="overflow-hidden rounded-xl border border-amber-200 bg-amber-50/60 shadow-xs">
+          <div className="flex items-center gap-2 border-b border-amber-200/80 px-5 py-3.5">
+            <Clock className="h-4 w-4 text-amber-700" />
+            <h2 className="text-sm font-bold text-amber-950">
+              Pending Agent Approvals ({pendingAgents.length})
+            </h2>
+          </div>
+          <div className="divide-y divide-amber-200/60">
+            {pendingAgents.map((agent) => (
+              <div
+                key={agent.id}
+                className="flex flex-col justify-between gap-3 px-5 py-3.5 sm:flex-row sm:items-center"
+              >
+                <div>
+                  <div className="text-sm font-semibold text-slate-900">
+                    {agent.name}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-600">
+                    <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700">
+                      <Globe className="h-3 w-3" />
+                      {agent.registeredIp || "Unknown IP"}
+                    </span>
+                    <span>Awaiting Manager approval</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => handleApproval(agent, "APPROVED")}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" /> Approve &amp; Activate
+                  </button>
+                  <button
+                    onClick={() => handleApproval(agent, "REJECTED")}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    <XCircle className="h-3.5 w-3.5" /> Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Calling Agent Roster */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <form
+          onSubmit={handleCreateAgent}
+          className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <div className="flex items-center gap-2">
+            <UserPlus className="h-4 w-4 text-indigo-600" />
+            <h2 className="text-base font-bold text-slate-900">
+              Add Calling Agent
+            </h2>
+          </div>
+          <input
+            type="text"
+            required
+            value={agentName}
+            onChange={(e) => setAgentName(e.target.value)}
+            placeholder="Agent Full Name"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+          />
+          <input
+            type="email"
+            required
+            value={agentEmail}
+            onChange={(e) => setAgentEmail(e.target.value)}
+            placeholder="agent@company.com"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+          />
+          <input
+            type="password"
+            required
+            minLength={6}
+            value={agentPassword}
+            onChange={(e) => setAgentPassword(e.target.value)}
+            placeholder="Initial Password (min 6 chars)"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                Leads Allowed
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={agentLeadsAllowed}
+                onChange={(e) => setAgentLeadsAllowed(e.target.value)}
+                placeholder="Unlimited"
+                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                Daily Target (₹)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="100"
+                value={agentDailyTarget}
+                onChange={(e) => setAgentDailyTarget(e.target.value)}
+                placeholder="5000"
+                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+          <button
+            type="submit"
+            className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            Add to Round-Robin Pool
+          </button>
+        </form>
+
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs lg:col-span-2">
+          <div className="flex flex-col gap-1 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="text-base font-bold text-slate-900">
+              Active Round-Robin Agents
+            </h2>
+            {serverPrivateIps.length > 0 && (
+              <div className="text-xs text-slate-500">
+                Private IP Signup URL:{" "}
+                <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono font-semibold text-indigo-700">
+                  http://{serverPrivateIps[0]}:
+                  {typeof window !== "undefined" && window.location.port
+                    ? window.location.port
+                    : "3000"}
+                  /login
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="divide-y divide-slate-100">
+            {rosterAgents.map((agent) => (
+              <div
+                key={agent.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-900">
+                      {agent.name}
+                    </span>
+                    {agent.approvalStatus === "REJECTED" && (
+                      <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                        Declined
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    {agent.email && <span>{agent.email}</span>}
+                    {agent.registeredIp && (
+                      <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                        <Globe className="h-3 w-3" /> {agent.registeredIp}
+                      </span>
+                    )}
+                    <span>
+                      • {agent._count.assignedLeads} leads •{" "}
+                      {agent._count.submittedOrders} orders
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-medium text-slate-500">
+                      Leads Allowed:
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="∞"
+                      value={agentEdits[agent.id]?.leadsAllowed ?? ""}
+                      onChange={(e) =>
+                        setAgentEdits((prev) => ({
+                          ...prev,
+                          [agent.id]: {
+                            leadsAllowed: e.target.value,
+                            dailyTarget:
+                              prev[agent.id]?.dailyTarget ??
+                              String(agent.dailyTargetAmount ?? 5000),
+                          },
+                        }))
+                      }
+                      className="w-16 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-medium text-slate-500">
+                      Daily Target ₹:
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="100"
+                      value={agentEdits[agent.id]?.dailyTarget ?? "5000"}
+                      onChange={(e) =>
+                        setAgentEdits((prev) => ({
+                          ...prev,
+                          [agent.id]: {
+                            leadsAllowed: prev[agent.id]?.leadsAllowed ?? "",
+                            dailyTarget: e.target.value,
+                          },
+                        }))
+                      }
+                      className="w-20 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveAgentLimits(agent)}
+                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                  >
+                    Save
+                  </button>
+                  {agent.approvalStatus === "APPROVED" ? (
+                    <button
+                      onClick={() => handleToggleAgent(agent)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                        agent.isActive
+                          ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      }`}
+                    >
+                      {agent.isActive ? "Active in Pool" : "Paused"}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleApproval(agent, "APPROVED")}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Approve
+                    </button>
+                  )}
+                  {agent._count.assignedLeads === 0 &&
+                    agent._count.submittedOrders === 0 && (
+                      <button
+                        onClick={() => handleDeleteAgent(agent)}
+                        title="Remove agent"
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:border-rose-200 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function SettingsPage() {
+  return <AppShell>{(user) => <SettingsContent user={user} />}</AppShell>;
+}
