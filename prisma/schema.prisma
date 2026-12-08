@@ -15,11 +15,15 @@ model User {
   lastLoginIp       String?
   passwordHash      String
   role              String    @default("AGENT") // "MANAGER" | "AGENT"
-  approvalStatus    String    @default("APPROVED") // "PENDING" | "APPROVED" | "REJECTED"
-  isActive          Boolean   @default(true)
-  leadsAllowed      Int?      // null = unlimited
-  dailyTargetAmount Float     @default(5000)
-  createdAt         DateTime  @default(now())
+  approvalStatus           String    @default("APPROVED") // "PENDING" | "APPROVED" | "REJECTED"
+  isActive                 Boolean   @default(true)
+  leadsAllowed             Int?      // null = no leads assigned until limit > 0 is set
+  dailyTargetAmount        Float     @default(5000)
+  pendingPasswordHash      String?
+  passwordResetRequestedAt DateTime?
+  resetOtpHash             String?
+  resetOtpExpiresAt        DateTime?
+  createdAt                DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
   assignedLeads   Lead[]    @relation("AssignedLeads")
@@ -128,18 +132,30 @@ model Product {
 }
 
 model GmailConnection {
-  id           Int       @id @default(1)
-  authMethod   String    @default("IMAP") // "IMAP" | "OAUTH2"
-  emailAddress String?
-  imapHost     String    @default("imap.gmail.com")
-  imapPort     Int       @default(993)
-  imapPassword String?
-  accessToken  String?
-  refreshToken String?
-  expiryDate   BigInt?
-  searchQuery  String    @default("from:facebookmail.com OR from:privyr.com OR subject:\"New lead\" OR subject:\"Assigned Lead\"")
-  lastSyncedAt DateTime?
-  updatedAt    DateTime  @updatedAt
+  id                      Int       @id @default(1)
+  authMethod              String    @default("IMAP") // "IMAP" | "OAUTH2"
+  emailAddress            String?
+  imapHost                String    @default("imap.gmail.com")
+  imapPort                Int       @default(993)
+  imapPassword            String?
+  accessToken             String?
+  refreshToken            String?
+  expiryDate              BigInt?
+  searchQuery             String    @default("from:facebookmail.com OR from:privyr.com OR subject:\"New lead\" OR subject:\"Assigned Lead\"")
+  autoSyncEnabled         Boolean   @default(true)
+  autoSyncIntervalMinutes Int       @default(2)
+  lastImapUid             Int?
+  lastSyncedAt            DateTime?
+  updatedAt               DateTime  @updatedAt
+}
+
+model PincodeCache {
+  pincode   String   @id
+  valid     Boolean
+  city      String?
+  state     String?
+  message   String
+  checkedAt DateTime @default(now())
 }
 
 model SyncLog {

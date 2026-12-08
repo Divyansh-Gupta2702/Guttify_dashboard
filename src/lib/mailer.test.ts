@@ -1,0 +1,93 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { mockPrisma, mockSendMail, mockCreateTransport } = vi.hoisted(() => {
+  const sendMail = vi.fn();
+  const createTransport = vi.fn(() => ({ sendMail }));
+  return {
+    mockPrisma: {
+      gmailConnection: {
+        findUnique: vi.fn(),
+      },
+    },
+    mockSendMail: sendMail,
+    mockCreateTransport: createTransport,
+  };
+});
+
+vi.mock("./prisma", () => ({
+  prisma: mockPrisma,
+}));
+
+vi.mock("nodemailer", () => ({
+  default: { createTransport: mockCreateTransport },
+  createTransport: mockCreateTransport,
+}));
+
+import {
+  resolveSmtpConfig,
+  sendManagerPasswordResetOtpEmail,
+} from "./mailer";
+
+describe("SMTP mailer helper", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    delete process.env.SMTP_HOST;
+    delete process.env.SMTP_PORT;
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
+    delete process.env.SMTP_FROM;
+    delete process.env.GMAIL_IMAP_EMAIL;
+    delete process.env.GMAIL_EMAIL;
+    delete process.env.GMAIL_IMAP_APP_PASSWORD;
+    delete process.env.GMAIL_IMAP_PASSWORD;
+    mockPrisma.gmailConnection.findUnique.mockResolvedValue(null);
+  });
+
+  it("returns null when no SMTP or Gmail IMAP credentials exist", async () => {
+    expect(await resolveSmtpConfig()).toBeNull();
+  });
+
+  it("falls back to Gmail IMAP credentials from .env for SMTP", async () => {
+    process.env.GMAIL_IMAP_EMAIL = "alerts@guttify.com";
+    process.env.GMAIL_IMAP_APP_PASSWORD = "abcd efgh ijkl mnop";
+
+    const cfg = await resolveSmtpConfig();
+    expect(cfg).toEqual({
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      user: "alerts@guttify.com",
+      pass: "abcdefghijklmnop",
+      from: "alerts@guttify.com",
+    });
+  });
+
+  it("prefers explicit SMTP_* env vars and sends OTP email", async () => {
+    process.env.SMTP_HOST = "smtp.example.com";
+    process.env.SMTP_PORT = "587";
+    process.env.SMTP_USER = "noreply@guttify.com";
+    process.env.SMTP_PASS = "secret-pass";
+    process.env.SMTP_FROM = "support@guttify.com";
+    mockSendMail.mockResolvedValue({ messageId: "msg-1" });
+
+    await sendManagerPasswordResetOtpEmail({
+      toEmail: "tech@guttify.com",
+      managerName: "Guttify Manager",
+      otp: "123456",
+      expiresMinutes: 15,
+    });
+
+    expect(mockCreateTransport).toHaveBeenCalledWith({
+      host: "smtp.example.com",
+      port: 587,
+      secure: false,
+      auth: { user: "noreply@guttify.com", pass: "secret-pass" },
+    });
+    expect(mockSendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "tech@guttify.com",
+        from: '"MetaLeads CRM" <support@guttify.com>',
+      })
+    );
+  });
+});

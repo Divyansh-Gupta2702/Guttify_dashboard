@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  extractPrivateIpFromHostHeader,
   getClientIpFromRequest,
   isPrivateLanIp,
   isPrivateOrLoopbackIp,
@@ -36,5 +37,21 @@ describe("IP helpers", () => {
       headers: { "x-real-ip": "::ffff:10.10.0.88" },
     });
     expect(getClientIpFromRequest(r2)).toBe("10.10.0.88");
+
+    const r3 = new Request("http://localhost:3000", {
+      headers: {
+        "x-forwarded-for": "192.168.1.42",
+        "x-socket-ip": "::ffff:172.18.0.1",
+      },
+    });
+    expect(getClientIpFromRequest(r3)).toBe("192.168.1.42");
+  });
+
+  it("extracts private LAN IP from Host header", () => {
+    expect(extractPrivateIpFromHostHeader("192.168.1.50:3000")).toBe(
+      "192.168.1.50"
+    );
+    expect(extractPrivateIpFromHostHeader("localhost:3000")).toBeNull();
+    expect(extractPrivateIpFromHostHeader("crm.example.com")).toBeNull();
   });
 });

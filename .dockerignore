@@ -1,0 +1,16 @@
+.git
+.gitignore
+node_modules
+.next
+.env
+.env.*
+!.env.example
+prisma/*.db
+prisma/*.db-journal
+prisma/*.db-wal
+prisma/*.db-shm
+*.log
+tsconfig.tsbuildinfo
+coverage
+.DS_Store
+Thumbs.db

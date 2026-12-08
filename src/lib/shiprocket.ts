@@ -13,6 +13,7 @@ export interface PincodeValidationResult {
   city?: string | null;
   state?: string | null;
   message: string;
+  cached?: boolean;
 }
 
 async function authenticateShiprocket(
@@ -183,6 +184,26 @@ export async function validatePincodeWithShiprocket(
     };
   }
 
+  // Check 30-day SQLite pincode cache before calling Shiprocket API
+  const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+  const cachedRow = await prisma.pincodeCache.findUnique({
+    where: { pincode },
+  });
+  if (
+    cachedRow &&
+    Date.now() - cachedRow.checkedAt.getTime() < thirtyDaysMs
+  ) {
+    return {
+      valid: cachedRow.valid,
+      configured: true,
+      pincode,
+      city: cachedRow.city,
+      state: cachedRow.state,
+      message: cachedRow.message,
+      cached: true,
+    };
+  }
+
   const queryCheck = async (token: string) => {
     const url = new URL(`${SHIPROCKET_BASE}/courier/serviceability/`);
     url.searchParams.set("pickup_postcode", creds.pickupPostcode);
@@ -219,24 +240,62 @@ export async function validatePincodeWithShiprocket(
   const companies = payload?.data?.available_courier_companies ?? [];
   if (res.ok && Array.isArray(companies) && companies.length > 0) {
     const first = companies[0];
+    const city = first?.city ?? null;
+    const state = first?.state ?? null;
+    const message =
+      city || state
+        ? `Valid pincode (${[city, state].filter(Boolean).join(", ")})`
+        : "Valid pincode";
+
+    await prisma.pincodeCache
+      .upsert({
+        where: { pincode },
+        update: { valid: true, city, state, message, checkedAt: new Date() },
+        create: { pincode, valid: true, city, state, message },
+      })
+      .catch(() => {});
+
     return {
       valid: true,
       configured: true,
       pincode,
-      city: first?.city ?? null,
-      state: first?.state ?? null,
-      message:
-        first?.city || first?.state
-          ? `Valid pincode (${[first?.city, first?.state].filter(Boolean).join(", ")})`
-          : "Valid pincode",
+      city,
+      state,
+      message,
     };
+  }
+
+  const invalidMessage =
+    payload?.message || "Invalid pincode — not found in Shiprocket.";
+
+  // Cache definitive invalid responses (4xx or empty courier list on 200),
+  // but do not cache transient 5xx/401 server errors.
+  if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429)) {
+    await prisma.pincodeCache
+      .upsert({
+        where: { pincode },
+        update: {
+          valid: false,
+          city: null,
+          state: null,
+          message: invalidMessage,
+          checkedAt: new Date(),
+        },
+        create: {
+          pincode,
+          valid: false,
+          city: null,
+          state: null,
+          message: invalidMessage,
+        },
+      })
+      .catch(() => {});
   }
 
   return {
     valid: false,
     configured: true,
     pincode,
-    message:
-      payload?.message || "Invalid pincode — not found in Shiprocket.",
+    message: invalidMessage,
   };
 }

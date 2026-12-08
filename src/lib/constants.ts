@@ -12,6 +12,7 @@ export const LEAD_STATUSES = [
   "NO_ANSWER",
   "CALLBACK_SCHEDULED",
   "NOT_INTERESTED",
+  "WRONG_NUMBER",
   "ORDER_SUBMITTED",
 ] as const;
 
@@ -33,6 +34,7 @@ export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
   NO_ANSWER: "No Answer",
   CALLBACK_SCHEDULED: "Callback Scheduled",
   NOT_INTERESTED: "Not Interested",
+  WRONG_NUMBER: "Wrong Number",
   ORDER_SUBMITTED: "Order Submitted",
 };
 

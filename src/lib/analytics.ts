@@ -7,6 +7,7 @@ export interface AgentPerformanceMetric {
   isActive: boolean;
   leadsAllowed: number | null;
   leadsDistributed: number;
+  activeLeadsCount: number;
   leadsContacted: number;
   ordersSubmitted: number;
   ordersConfirmed: number;
@@ -161,9 +162,11 @@ export async function getDashboardAnalytics(
 
   const totalLeadsCame = leads.length;
   const totalLeadsDistributed = leads.filter(
-    (l) => l.assignedAgentId !== null
+    (l) => l.assignedAgentId !== null && l.status !== "WRONG_NUMBER"
   ).length;
-  const unassignedLeads = totalLeadsCame - totalLeadsDistributed;
+  const unassignedLeads = leads.filter(
+    (l) => l.assignedAgentId === null && l.status !== "WRONG_NUMBER"
+  ).length;
 
   const ordersPendingConfirmation = orders.filter(
     (o) => o.status === "PENDING_CONFIRMATION"
@@ -195,9 +198,11 @@ export async function getDashboardAnalytics(
     ([status, count]) => ({ status, count })
   );
 
-  // Per-agent metrics
+  // Per-agent metrics (WRONG_NUMBER leads are subtracted from distributed leads & conversion rate)
   const agentMetrics: AgentPerformanceMetric[] = agents.map((agent) => {
-    const agentLeads = leads.filter((l) => l.assignedAgentId === agent.id);
+    const agentLeads = leads.filter(
+      (l) => l.assignedAgentId === agent.id && l.status !== "WRONG_NUMBER"
+    );
     const agentOrders = orders.filter((o) => o.agentId === agent.id);
     const leadsDistributed = agentLeads.length;
     const leadsContacted = agentLeads.filter(
@@ -211,6 +216,7 @@ export async function getDashboardAnalytics(
       (o) => o.status === "DISPATCHED"
     );
     const agentDispatchedCount = agentDispatched.length;
+    const activeLeadsCount = Math.max(0, leadsDistributed - agentDispatchedCount);
     const agentRevenue = agentDispatched.reduce(
       (sum, o) => sum + o.totalAmount,
       0
@@ -232,6 +238,7 @@ export async function getDashboardAnalytics(
       isActive: agent.isActive,
       leadsAllowed: agent.leadsAllowed ?? null,
       leadsDistributed,
+      activeLeadsCount,
       leadsContacted,
       ordersSubmitted,
       ordersConfirmed: confirmedCount,
@@ -272,7 +279,7 @@ export async function getDashboardAnalytics(
     const bucket = dailyTrendMap.get(key);
     if (bucket) {
       bucket.leadsCame += 1;
-      if (lead.assignedAgentId) {
+      if (lead.assignedAgentId && lead.status !== "WRONG_NUMBER") {
         bucket.leadsDistributed += 1;
       }
     }

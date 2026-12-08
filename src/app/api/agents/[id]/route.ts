@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/auth";
+import { hashPassword, requireSession } from "@/lib/auth";
+import { distributeUnassignedLeads } from "@/lib/distribution";
 import { prisma } from "@/lib/prisma";
 
 const patchAgentSchema = z.object({
@@ -9,6 +10,8 @@ const patchAgentSchema = z.object({
   approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
   leadsAllowed: z.number().int().min(0).nullable().optional(),
   dailyTargetAmount: z.number().min(0).optional(),
+  password: z.string().min(6, "Password must be at least 6 characters.").optional(),
+  passwordResetAction: z.enum(["APPROVE", "DECLINE"]).optional(),
 });
 
 export async function PATCH(
@@ -22,7 +25,10 @@ export async function PATCH(
   const json = await request.json();
   const parsed = patchAgentSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || "Invalid payload" },
+      { status: 400 }
+    );
   }
 
   const existing = await prisma.user.findUnique({ where: { id } });
@@ -36,7 +42,10 @@ export async function PATCH(
   }
   if (parsed.data.approvalStatus) {
     nextData.approvalStatus = parsed.data.approvalStatus;
-    if (parsed.data.approvalStatus === "APPROVED" && parsed.data.isActive === undefined) {
+    if (
+      parsed.data.approvalStatus === "APPROVED" &&
+      parsed.data.isActive === undefined
+    ) {
       nextData.isActive = true;
     }
     if (parsed.data.approvalStatus === "REJECTED") {
@@ -53,25 +62,52 @@ export async function PATCH(
     nextData.dailyTargetAmount = parsed.data.dailyTargetAmount;
   }
 
-  const agent = await prisma.user.update({
-    where: { id },
-    data: nextData,
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      registeredIp: true,
-      lastLoginIp: true,
-      approvalStatus: true,
-      role: true,
-      isActive: true,
-      leadsAllowed: true,
-      dailyTargetAmount: true,
-      createdAt: true,
-    },
-  });
+  if (parsed.data.password) {
+    nextData.passwordHash = await hashPassword(parsed.data.password);
+    nextData.pendingPasswordHash = null;
+    nextData.passwordResetRequestedAt = null;
+  } else if (parsed.data.passwordResetAction === "APPROVE") {
+    if (!existing.pendingPasswordHash) {
+      return NextResponse.json(
+        { error: "No pending password reset request for this agent." },
+        { status: 400 }
+      );
+    }
+    nextData.passwordHash = existing.pendingPasswordHash;
+    nextData.pendingPasswordHash = null;
+    nextData.passwordResetRequestedAt = null;
+  } else if (parsed.data.passwordResetAction === "DECLINE") {
+    nextData.pendingPasswordHash = null;
+    nextData.passwordResetRequestedAt = null;
+  }
 
-  return NextResponse.json({ agent });
+  const { agent, assignedUnassignedCount } = await prisma.$transaction(
+    async (tx) => {
+      const updated = await tx.user.update({
+        where: { id },
+        data: nextData,
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          registeredIp: true,
+          lastLoginIp: true,
+          approvalStatus: true,
+          role: true,
+          isActive: true,
+          leadsAllowed: true,
+          dailyTargetAmount: true,
+          passwordResetRequestedAt: true,
+          createdAt: true,
+        },
+      });
+
+      const { assignedCount } = await distributeUnassignedLeads(tx);
+      return { agent: updated, assignedUnassignedCount: assignedCount };
+    }
+  );
+
+  return NextResponse.json({ agent, assignedUnassignedCount });
 }
 
 export async function DELETE(

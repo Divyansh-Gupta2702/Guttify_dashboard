@@ -12,6 +12,12 @@ export async function GET(request: Request) {
   const status = searchParams.get("status");
   const search = searchParams.get("search")?.trim();
   const agentIdParam = searchParams.get("agentId");
+  const hasOrderParam = searchParams.get("hasOrder");
+  const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
+  const pageSize = Math.min(
+    200,
+    Math.max(1, parseInt(searchParams.get("pageSize") || "50", 10) || 50)
+  );
 
   const where: Record<string, unknown> = {};
 
@@ -27,6 +33,10 @@ export async function GET(request: Request) {
     where.status = status;
   }
 
+  if (hasOrderParam === "false") {
+    where.order = { is: null };
+  }
+
   if (search) {
     where.OR = [
       { name: { contains: search } },
@@ -37,30 +47,36 @@ export async function GET(request: Request) {
     ];
   }
 
-  const leads = await prisma.lead.findMany({
-    where,
-    orderBy: { receivedAt: "desc" },
-    include: {
-      assignedAgent: {
-        select: { id: true, name: true, email: true },
-      },
-      order: {
-        select: {
-          id: true,
-          status: true,
-          productName: true,
-          quantity: true,
-          totalAmount: true,
-          trackingNumber: true,
+  const [leads, total] = await Promise.all([
+    prisma.lead.findMany({
+      where,
+      orderBy: { receivedAt: "desc" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: {
+        assignedAgent: {
+          select: { id: true, name: true, email: true },
+        },
+        order: {
+          select: {
+            id: true,
+            status: true,
+            productName: true,
+            quantity: true,
+            totalAmount: true,
+            trackingNumber: true,
+          },
+        },
+        _count: {
+          select: { callLogs: true },
         },
       },
-      _count: {
-        select: { callLogs: true },
-      },
-    },
-  });
+    }),
+    prisma.lead.count({ where }),
+  ]);
 
-  return NextResponse.json({ leads });
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return NextResponse.json({ leads, total, page, pageSize, totalPages });
 }
 
 const createLeadSchema = z.object({

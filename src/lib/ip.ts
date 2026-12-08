@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 
 export function normalizeIp(raw: string | null | undefined): string {
@@ -29,43 +30,88 @@ export function isPrivateOrLoopbackIp(ip: string): boolean {
   return isPrivateLanIp(ip) || isLoopbackIp(ip);
 }
 
+function parseIpList(raw: string | null): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const normalized = normalizeIp(part);
+    if (normalized && !out.includes(normalized)) {
+      out.push(normalized);
+    }
+  }
+  return out;
+}
+
 /**
  * Extracts all candidate IPs from headers and prefers private RFC 1918 LAN IPs
  * (192.168.x.x, 10.x.x.x, 172.16-31.x.x) over public IPs, falling back to loopback.
  */
 export function getClientIpFromRequest(request: Request): string {
-  const rawValues = [
-    request.headers.get("x-socket-ip"),
-    request.headers.get("x-real-ip"),
-    request.headers.get("x-forwarded-for"),
+  const forwarded = [
+    ...parseIpList(request.headers.get("x-forwarded-for")),
+    ...parseIpList(request.headers.get("x-real-ip")),
   ];
+  const socket = parseIpList(request.headers.get("x-socket-ip"));
 
-  const candidates: string[] = [];
-  for (const val of rawValues) {
-    if (!val) continue;
-    for (const part of val.split(",")) {
-      const normalized = normalizeIp(part);
-      if (normalized && !candidates.includes(normalized)) {
-        candidates.push(normalized);
-      }
-    }
+  const forwardedLan = forwarded.find((ip) => isPrivateLanIp(ip));
+  if (forwardedLan) return forwardedLan;
+
+  if (isRunningInDockerContainer()) {
+    const forwardedLoopback = forwarded.find((ip) => isLoopbackIp(ip));
+    if (forwardedLoopback) return forwardedLoopback;
   }
 
-  const privateLan = candidates.find((ip) => isPrivateLanIp(ip));
-  if (privateLan) return privateLan;
+  const socketLan = socket.find((ip) => isPrivateLanIp(ip));
+  if (socketLan) return socketLan;
 
+  const candidates = [...forwarded, ...socket];
   const loopback = candidates.find((ip) => isLoopbackIp(ip));
   if (loopback) return loopback;
 
   return candidates[0] ?? "127.0.0.1";
 }
 
+export function isRunningInDockerContainer(): boolean {
+  try {
+    return fs.existsSync("/.dockerenv");
+  } catch {
+    return false;
+  }
+}
+
+export function extractPrivateIpFromHostHeader(
+  hostHeader: string | null | undefined
+): string | null {
+  if (!hostHeader) return null;
+  const first = hostHeader.split(",")[0]?.trim() || "";
+  if (!first || first.startsWith("[")) return null;
+  const hostname = first.split(":")[0]?.trim() || "";
+  const normalized = normalizeIp(hostname);
+  return isPrivateLanIp(normalized) ? normalized : null;
+}
+
 /**
  * Lists the host machine's private LAN IPv4 addresses, prioritizing physical
  * Wi-Fi / Ethernet adapters over virtual adapters (WSL, Hyper-V, Docker, VMware).
+ * Honors HOST_LAN_IP when set (useful inside bridged Docker containers).
  */
 export function getServerPrivateIps(): string[] {
+  const configured = (process.env.HOST_LAN_IP || "")
+    .split(",")
+    .map((v) => normalizeIp(v))
+    .filter((v) => isPrivateLanIp(v));
+  if (configured.length > 0) {
+    return Array.from(new Set(configured));
+  }
+
   const nets = os.networkInterfaces();
+  const inDocker = isRunningInDockerContainer();
+  const ifaceNames = Object.keys(nets);
+  const looksLikeBridgeContainer =
+    inDocker &&
+    !nets.docker0 &&
+    ifaceNames.every((name) => name === "lo" || name.startsWith("eth"));
+
   const entries: Array<{ address: string; isVirtual: boolean }> = [];
 
   for (const [ifaceName, list] of Object.entries(nets)) {
@@ -81,6 +127,12 @@ export function getServerPrivateIps(): string[] {
 
     for (const addr of list) {
       if (addr.family === "IPv4" && !addr.internal && isPrivateLanIp(addr.address)) {
+        // Inside a bridged Docker container, eth0 holds the unreachable 172.16-31.x.x container IP.
+        const parts = addr.address.split(".").map(Number);
+        const isDockerBridgeSubnet = parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31;
+        if (looksLikeBridgeContainer && isDockerBridgeSubnet) {
+          continue;
+        }
         entries.push({ address: addr.address, isVirtual });
       }
     }

@@ -6,6 +6,10 @@ const { mockPrisma, mockFetch } = vi.hoisted(() => ({
       findUnique: vi.fn(),
       upsert: vi.fn(),
     },
+    pincodeCache: {
+      findUnique: vi.fn(),
+      upsert: vi.fn(),
+    },
   },
   mockFetch: vi.fn(),
 }));
@@ -24,6 +28,8 @@ import {
 describe("Shiprocket pincode validation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPrisma.pincodeCache.findUnique.mockResolvedValue(null);
+    mockPrisma.pincodeCache.upsert.mockResolvedValue({});
   });
 
   it("validates 6-digit Indian pincode format", () => {
@@ -45,6 +51,37 @@ describe("Shiprocket pincode validation", () => {
       configured: false,
       pincode: "400050",
     });
+  });
+
+  it("returns cached pincode result without calling Shiprocket API", async () => {
+    mockPrisma.shiprocketConfig.findUnique.mockResolvedValue({
+      id: 1,
+      email: "api@lifechart.in",
+      password: "secret",
+      pickupPostcode: "110030",
+      token: "cached-jwt",
+      tokenFetchedAt: new Date(),
+    });
+
+    mockPrisma.pincodeCache.findUnique.mockResolvedValue({
+      pincode: "400050",
+      valid: true,
+      city: "Mumbai",
+      state: "Maharashtra",
+      message: "Valid pincode (Mumbai, Maharashtra)",
+      checkedAt: new Date(),
+    });
+
+    const res = await validatePincodeWithShiprocket("400050");
+    expect(res).toMatchObject({
+      valid: true,
+      configured: true,
+      pincode: "400050",
+      city: "Mumbai",
+      state: "Maharashtra",
+      cached: true,
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("reads Shiprocket credentials from .env and caches JWT token", async () => {

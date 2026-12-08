@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { LEAD_STATUSES } from "@/lib/constants";
+import { distributeUnassignedLeads } from "@/lib/distribution";
 import { prisma } from "@/lib/prisma";
 import {
   isValidIndianPincodeFormat,
@@ -133,22 +134,19 @@ export async function PATCH(
   }
 
   if (order && existing.order) {
-    if (auth.user.role !== "AGENT") {
+    if (existing.order.status === "DISPATCHED") {
       return NextResponse.json(
-        { error: "Only calling agents can edit submitted order details." },
-        { status: 403 }
+        { error: "Cannot edit an order that has already been dispatched." },
+        { status: 400 }
       );
     }
     if (
-      existing.order.status === "DISPATCHED" ||
-      existing.order.status === "CANCELLED"
+      existing.order.status !== "CANCELLED" &&
+      auth.user.role !== "AGENT"
     ) {
       return NextResponse.json(
-        {
-          error:
-            "Cannot edit an order that has already been dispatched or cancelled.",
-        },
-        { status: 400 }
+        { error: "Only calling agents can edit submitted order details." },
+        { status: 403 }
       );
     }
   }
@@ -260,6 +258,7 @@ export async function PATCH(
         .join(" + ");
 
       const orderAgentId = existing.assignedAgentId ?? auth.user.userId;
+      const isReorder = existing.order?.status === "CANCELLED";
       const savedOrder = await tx.order.upsert({
         where: { leadId: id },
         update: {
@@ -270,6 +269,19 @@ export async function PATCH(
           shippingCity: order.shippingCity?.trim() || null,
           shippingState: order.shippingState?.trim() || null,
           shippingPincode: validatedPincode,
+          ...(isReorder
+            ? {
+                status: "PENDING_CONFIRMATION",
+                agentId: orderAgentId,
+                managerId: null,
+                confirmedAt: null,
+                dispatchedAt: null,
+                courierName: null,
+                trackingNumber: null,
+                managerNotes: null,
+                createdAt: new Date(),
+              }
+            : {}),
         },
         create: {
           leadId: id,
@@ -296,6 +308,10 @@ export async function PATCH(
           lineTotal: item.lineTotal,
         })),
       });
+    }
+
+    if (status === "WRONG_NUMBER" && existing.status !== "WRONG_NUMBER") {
+      await distributeUnassignedLeads(tx);
     }
 
     return tx.lead.findUnique({

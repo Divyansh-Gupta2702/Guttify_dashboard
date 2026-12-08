@@ -11,52 +11,26 @@ async function main() {
     return;
   }
 
-  const passwordHash = await bcrypt.hash("Demo@123", 10);
+  const passwordHash = await bcrypt.hash("Guttify@123", 10);
 
   await prisma.user.create({
     data: {
-      name: "Alex Morgan (Manager)",
-      email: "manager@metaleads.local",
+      name: "Guttify Manager",
+      email: "tech@guttify.com",
       passwordHash,
       role: "MANAGER",
+      approvalStatus: "APPROVED",
       isActive: true,
     },
   });
 
-  await prisma.user.create({
-    data: {
-      name: "Riya Kapoor",
-      email: "riya@metaleads.local",
-      passwordHash,
-      role: "AGENT",
-      isActive: true,
-    },
-  });
-
-  await prisma.user.create({
-    data: {
-      name: "Arjun Malhotra",
-      email: "arjun@metaleads.local",
-      passwordHash,
-      role: "AGENT",
-      isActive: true,
-    },
-  });
-
-  await prisma.user.create({
-    data: {
-      name: "Meera Joshi",
-      email: "meera@metaleads.local",
-      passwordHash,
-      role: "AGENT",
-      isActive: true,
-    },
-  });
-
-  await prisma.gmailConnection.create({
-    data: {
+  await prisma.gmailConnection.upsert({
+    where: { id: 1 },
+    update: {},
+    create: {
       id: 1,
       searchQuery:
+        process.env.GMAIL_DEFAULT_QUERY ||
         'from:facebookmail.com OR from:privyr.com OR subject:"New lead" OR subject:"Assigned Lead"',
     },
   });
@@ -85,7 +59,7 @@ async function main() {
     });
   }
 
-  console.log("Seeded Meta Leads CRM accounts and LifeChart product catalog.");
+  console.log("Seeded Guttify Manager account and LifeChart product catalog.");
 }
 
 main()

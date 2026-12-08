@@ -11,8 +11,8 @@ A full-stack web service for scraping incoming **Meta Lead Ads** notifications f
   - Parses plain-text and HTML Meta Lead notification emails (`Full Name`, `Phone Number`, `Email`, `City`, `Campaign Name`, `Form Name`, `Notes`) and deduplicates by message ID.
   - Includes a built-in **Meta Lead Email Simulator** and **Raw Email Importer** for testing without live Gmail credentials.
 - **Round-Robin Lead Distribution & Agent Limits**
-  - Automatically distributes incoming leads cyclically across active, approved calling agents.
-  - Supports a per-agent **`Leads Allowed`** cap (blank = unlimited) configured by Managers in **Settings**; agents at capacity are skipped until limits increase.
+  - Automatically distributes incoming leads cyclically across active, approved calling agents who have a positive **`Leads Allowed`** limit set.
+  - Agents without a limit (`blank` or `0`) do not receive leads; when a new agent is added/approved with a limit, an existing agent's limit is increased in **Settings**, or an order is **Dispatched** (freeing a lead slot), remaining unassigned leads are automatically distributed up to the configured limits.
 - **Agent Registration by Private IP & Manager Approval**
   - Custom Node server wrapper (`server.mjs`) captures each device's private LAN IP (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`) and rejects public IPs during self-registration.
   - Agents can sign up on `/login` (**Agent Sign Up (IP)**) using their detected private IP + password. New signups start as `PENDING` and must be approved by a Manager before signing in or receiving Round-Robin leads.
@@ -58,6 +58,8 @@ cp .env.example .env
 Key variables in `.env`:
 - `DATABASE_URL`: SQLite connection string (default `"file:./dev.db"`).
 - `AUTH_SECRET`: Long random string for signing session cookies.
+- `GMAIL_IMAP_EMAIL` / `GMAIL_IMAP_APP_PASSWORD`: Optional Gmail address and 16-character App Password to auto-connect Gmail IMAP from `.env` (also used for Manager password-reset SMTP emails unless `SMTP_USER`/`SMTP_PASS` are set; optional `GMAIL_IMAP_HOST` / `GMAIL_IMAP_PORT` default to `imap.gmail.com` / `993`).
+- `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM`: Optional custom SMTP settings for Manager password-reset OTP emails (`smtp.gmail.com:465` by default).
 - `GMAIL_DEFAULT_QUERY`: Search query for scraping Meta lead emails (e.g., `from:facebookmail.com OR subject:"New lead"`).
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI`: Optional Google Cloud OAuth2 credentials (if using OAuth2 instead of Gmail IMAP).
 - `SHIPROCKET_EMAIL` / `SHIPROCKET_PASSWORD` / `SHIPROCKET_PICKUP_POSTCODE`: Shiprocket API User credentials and your warehouse's 6-digit pickup pincode for delivery pincode validation.
@@ -83,16 +85,74 @@ Open `http://localhost:3000/login` in your browser (or `http://<your-private-lan
 
 ---
 
-## Demo Accounts
+## Docker Deployment
 
-After running `npm run db:seed`, the following accounts are available (password: `Demo@123`):
+### Option 1: Docker Compose (Recommended)
 
-| Role | Name | Email |
+1. Configure your environment variables in `.env` (optional, e.g., set a strong `AUTH_SECRET`, Shiprocket credentials, or Google OAuth credentials):
+   ```bash
+   cp .env.example .env
+   ```
+2. Build and start the service:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Check container health and logs:
+   ```bash
+   docker compose ps
+   docker compose logs -f app
+   ```
+
+The SQLite database is persisted in the named Docker volume `crm_data` mounted at `/app/data/crm.db`. On first startup, the entrypoint automatically pushes the Prisma schema (`AUTO_DB_PUSH=true`) and runs the idempotent seed script (`AUTO_DB_SEED=true`, which only seeds if the `User` table is empty).
+
+### Option 2: Standalone `docker build` & `docker run`
+
+```bash
+docker build -t meta-leads-crm:latest .
+
+docker run -d \
+  --name meta-leads-crm \
+  -p 3000:3000 \
+  -e AUTH_SECRET="replace-with-a-long-random-secret" \
+  -v meta_leads_crm_data:/app/data \
+  --restart unless-stopped \
+  meta-leads-crm:latest
+```
+
+### Docker Environment Variables
+
+| Variable | Default | Description |
 | --- | --- | --- |
-| **Manager** | Alex Morgan (Manager) | `manager@metaleads.local` |
-| **Agent** | Riya Kapoor | `riya@metaleads.local` |
-| **Agent** | Arjun Malhotra | `arjun@metaleads.local` |
-| **Agent** | Meera Joshi | `meera@metaleads.local` |
+| `PORT` | `3000` | HTTP port exposed by the server |
+| `DATABASE_URL` | `file:/app/data/crm.db` | SQLite database path inside the container |
+| `AUTO_DB_PUSH` | `true` | Initializes the SQLite schema (`prisma/init.sql`) on startup if tables do not exist yet |
+| `AUTO_DB_SEED` | `true` | Runs the bundled seed script (`prisma/seed.cjs`) on startup (skips if users already exist) |
+| `AUTH_SECRET` | *(dev fallback)* | **Required in production** — secret for signing session JWT cookies |
+| `INTERNAL_CRON_SECRET` | *(auto-generated)* | Secret for internal 60-second Gmail auto-sync requests |
+| `HOST_LAN_IP` | *(auto-detected)* | Optional host LAN IP (e.g. `192.168.1.50`) displayed as the Private IP Signup URL when running inside a bridged Docker container |
+
+Healthcheck endpoint: `GET /api/health` (returns HTTP `200` when the server and SQLite database are ready).
+
+### Private LAN IP Agent Signup in Docker
+
+Docker's default bridge networking (`ports: 3000:3000`) NATs incoming connections through Docker's bridge gateway (e.g., `172.18.0.1`), so every agent would otherwise appear with the same gateway IP instead of their device's LAN IP:
+
+- **Linux hosts**: Use host networking (`network_mode: host` in `compose.yaml` with `ports:` removed, or `docker run --network host ...`) so the container sees real LAN client IPs (`192.168.x.x`, `10.x.x.x`) and host network interfaces.
+- **Windows / macOS (Docker Desktop)**: Docker Desktop runs inside a Linux VM with NAT, which hides LAN client IPs from containers even with host networking. Start the included zero-dependency host reverse proxy on Windows/macOS so real LAN client IPs are forwarded to the container:
+  ```bash
+  npm run proxy
+  ```
+  Then have agents open `http://<your-lan-ip>:8080/login` (e.g. `http://192.168.1.18:8080/login`). You can customize `PROXY_PORT` (default `8080`) and `TARGET_PORT` (default `3000`), or use the included `Caddyfile` (`caddy run --config Caddyfile`).
+
+---
+
+## Default Manager Account
+
+After running `npm run db:seed`, the default Manager account is created (change the password after first sign-in):
+
+| Role | Name | Email | Password |
+| --- | --- | --- | --- |
+| **Manager** | Guttify Manager | `tech@guttify.com` | `Guttify@123` |
 
 ---
 

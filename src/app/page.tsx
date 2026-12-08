@@ -8,7 +8,6 @@ import {
   Inbox,
   PackageCheck,
   RefreshCw,
-  Sparkles,
   TrendingUp,
   UserCheck,
 } from "lucide-react";
@@ -41,30 +40,6 @@ function DashboardContent({ user }: { user: ClientUser }) {
   useEffect(() => {
     loadAnalytics();
   }, [loadAnalytics]);
-
-  async function handleSimulateLeads() {
-    setActionBusy(true);
-    setBanner(null);
-    try {
-      const res = await fetch("/api/leads/simulate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "batch", count: 3 }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setBanner({ type: "error", text: json.error || "Simulation failed" });
-      } else {
-        setBanner({
-          type: "success",
-          text: `Scraped & distributed ${json.leadsCreated} simulated Meta leads via Round-Robin.`,
-        });
-        await loadAnalytics();
-      }
-    } finally {
-      setActionBusy(false);
-    }
-  }
 
   async function handleSyncGmail() {
     setActionBusy(true);
@@ -132,24 +107,14 @@ function DashboardContent({ user }: { user: ClientUser }) {
           </div>
 
           {user.role === "MANAGER" && (
-            <>
-              <button
-                onClick={handleSyncGmail}
-                disabled={actionBusy}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${actionBusy ? "animate-spin" : ""}`} />
-                Sync Gmail
-              </button>
-              <button
-                onClick={handleSimulateLeads}
-                disabled={actionBusy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Simulate 3 Meta Leads
-              </button>
-            </>
+            <button
+              onClick={handleSyncGmail}
+              disabled={actionBusy}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${actionBusy ? "animate-spin" : ""}`} />
+              Sync Gmail
+            </button>
           )}
         </div>
       </div>
@@ -303,11 +268,16 @@ function DashboardContent({ user }: { user: ClientUser }) {
                     <div className="text-xs text-slate-500">{agent.email}</div>
                   </td>
                   <td className="px-4 py-3.5 text-right font-medium text-slate-700">
-                    {agent.leadsDistributed}
+                    {agent.activeLeadsCount}
                     <span className="text-xs text-slate-400">
                       {" "}
-                      / {agent.leadsAllowed === null ? "∞" : agent.leadsAllowed}
+                      / {agent.leadsAllowed === null ? "No limit" : agent.leadsAllowed}
                     </span>
+                    {agent.activeLeadsCount !== agent.leadsDistributed && (
+                      <div className="text-[11px] font-normal text-slate-400">
+                        {agent.leadsDistributed} total
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3.5 text-right text-slate-600">
                     {agent.leadsContacted}

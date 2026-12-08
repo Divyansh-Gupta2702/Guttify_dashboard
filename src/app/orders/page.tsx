@@ -6,6 +6,7 @@ import {
   PackageCheck,
   Pencil,
   Plus,
+  RotateCcw,
   Truck,
   X,
   XCircle,
@@ -62,6 +63,9 @@ interface OpenLeadOption {
 function OrdersContent({ user }: { user: ClientUser }) {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalOrders, setTotalOrders] = useState(0);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -85,14 +89,18 @@ function OrdersContent({ user }: { user: ClientUser }) {
   const loadOrders = useCallback(async () => {
     setLoading(true);
     const params = new URLSearchParams();
+    params.set("page", String(page));
+    params.set("pageSize", "50");
     if (statusFilter !== "ALL") params.set("status", statusFilter);
     const res = await fetch(`/api/orders?${params.toString()}`);
     if (res.ok) {
       const json = await res.json();
       setOrders(json.orders);
+      setTotalPages(json.totalPages ?? 1);
+      setTotalOrders(json.total ?? json.orders.length);
     }
     setLoading(false);
-  }, [statusFilter]);
+  }, [statusFilter, page]);
 
   useEffect(() => {
     loadOrders();
@@ -122,10 +130,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
   async function openPlaceOrderModal() {
     setPlaceOrderError(null);
     setShowPlaceOrder(true);
-    const res = await fetch("/api/leads");
+    const res = await fetch("/api/leads?hasOrder=false&pageSize=100");
     if (res.ok) {
       const json = await res.json();
-      const available = (json.leads as OpenLeadOption[]).filter((l) => !l.order);
+      const available = json.leads as OpenLeadOption[];
       setOpenLeads(available);
       setSelectedLeadId(available[0]?.id ?? "");
     }
@@ -165,6 +173,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
     if (!editingOrder) return;
     setEditOrderError(null);
     setBusy(true);
+    const isReorder = editingOrder.status === "CANCELLED";
     const summaryLabel = payload.items
       .map((i) => `${i.productName} ×${i.quantity}`)
       .join(", ");
@@ -173,14 +182,20 @@ function OrdersContent({ user }: { user: ClientUser }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         status: "ORDER_SUBMITTED",
-        callNotes: `Order details updated: ${summaryLabel}`,
+        callNotes: `${
+          isReorder ? "Order reordered" : "Order details updated"
+        }: ${summaryLabel}`,
         order: payload,
       }),
     });
     const json = await res.json();
     if (res.ok) {
       setEditingOrder(null);
-      setToast("Order details updated!");
+      setToast(
+        isReorder
+          ? "Order reordered and queued for Manager confirmation!"
+          : "Order details updated!"
+      );
       await loadOrders();
     } else {
       setEditOrderError(json.error || "Failed to update order.");
@@ -203,10 +218,15 @@ function OrdersContent({ user }: { user: ClientUser }) {
       }),
     });
     if (res.ok) {
+      const data = await res.json();
       setDispatchOrder(null);
       setTrackingNumber("");
       setManagerNotes("");
-      setToast("Order dispatched! Dashboard conversion rates updated.");
+      setToast(
+        data.assignedUnassignedCount > 0
+          ? `Order dispatched! ${data.assignedUnassignedCount} unassigned lead(s) assigned.`
+          : "Order dispatched! Dashboard conversion rates updated."
+      );
       await loadOrders();
     }
     setBusy(false);
@@ -248,7 +268,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
       {/* Status Filter Tabs */}
       <div className="flex flex-wrap gap-2">
         <button
-          onClick={() => setStatusFilter("ALL")}
+          onClick={() => {
+            setStatusFilter("ALL");
+            setPage(1);
+          }}
           className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
             statusFilter === "ALL"
               ? "bg-indigo-600 text-white"
@@ -260,7 +283,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
         {ORDER_STATUSES.map((st) => (
           <button
             key={st}
-            onClick={() => setStatusFilter(st)}
+            onClick={() => {
+              setStatusFilter(st);
+              setPage(1);
+            }}
             className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
               statusFilter === st
                 ? "bg-indigo-600 text-white"
@@ -355,6 +381,19 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 </button>
               )}
 
+              {order.status === "CANCELLED" && (
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setEditOrderError(null);
+                    setEditingOrder(order);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Reorder
+                </button>
+              )}
+
               {user.role === "MANAGER" && (
                 <>
                   {order.status === "PENDING_CONFIRMATION" && (
@@ -409,6 +448,32 @@ function OrdersContent({ user }: { user: ClientUser }) {
             No orders found in this status.
           </div>
         )}
+      </div>
+
+      {/* Pagination */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3 text-xs text-slate-600 shadow-xs">
+        <span>
+          Showing page <strong>{page}</strong> of <strong>{totalPages}</strong>{" "}
+          ({totalOrders} total orders)
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={page <= 1 || loading}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            disabled={page >= totalPages || loading}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            Next
+          </button>
+        </div>
       </div>
 
       {/* Place Order Modal */}
@@ -476,7 +541,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
           <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                Edit Order Details — {editingOrder.lead.name}
+                {editingOrder.status === "CANCELLED"
+                  ? "Reorder Cancelled Order"
+                  : "Edit Order Details"}{" "}
+                — {editingOrder.lead.name}
               </h3>
               <button
                 type="button"
@@ -497,7 +565,11 @@ function OrdersContent({ user }: { user: ClientUser }) {
               key={editingOrder.id + "-modal-edit"}
               onSubmit={handleEditOrderSubmit}
               submitting={busy}
-              submitLabel="Save Updated Order Details"
+              submitLabel={
+                editingOrder.status === "CANCELLED"
+                  ? "Place Reorder & Send to Manager"
+                  : "Save Updated Order Details"
+              }
               initialValue={{
                 items:
                   editingOrder.items && editingOrder.items.length > 0

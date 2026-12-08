@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
+import { handleOrderDispatched } from "@/lib/distribution";
 import { prisma } from "@/lib/prisma";
 
 const orderActionSchema = z.object({
@@ -71,25 +72,32 @@ export async function PATCH(
       );
     }
 
-    const order = await prisma.order.update({
-      where: { id },
-      data: {
-        status: "DISPATCHED",
-        managerId: auth.user.userId,
-        confirmedAt: existing.confirmedAt ?? now,
-        dispatchedAt: now,
-        courierName: courierName.trim(),
-        trackingNumber: trackingNumber.trim(),
-        managerNotes: managerNotes?.trim() || existing.managerNotes,
-      },
-      include: {
-        lead: true,
-        agent: { select: { id: true, name: true } },
-        manager: { select: { id: true, name: true } },
-        items: true,
-      },
-    });
-    return NextResponse.json({ order });
+    const { order, assignedUnassignedCount } = await prisma.$transaction(
+      async (tx) => {
+        const updated = await tx.order.update({
+          where: { id },
+          data: {
+            status: "DISPATCHED",
+            managerId: auth.user.userId,
+            confirmedAt: existing.confirmedAt ?? now,
+            dispatchedAt: now,
+            courierName: courierName.trim(),
+            trackingNumber: trackingNumber.trim(),
+            managerNotes: managerNotes?.trim() || existing.managerNotes,
+          },
+          include: {
+            lead: true,
+            agent: { select: { id: true, name: true } },
+            manager: { select: { id: true, name: true } },
+            items: true,
+          },
+        });
+
+        const { assignedCount } = await handleOrderDispatched(tx);
+        return { order: updated, assignedUnassignedCount: assignedCount };
+      }
+    );
+    return NextResponse.json({ order, assignedUnassignedCount });
   }
 
   // CANCEL

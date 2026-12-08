@@ -3,48 +3,29 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowLeft,
   CheckCircle2,
   Globe,
+  KeyRound,
   Lock,
   Mail,
-  PhoneCall,
-  ShieldCheck,
   User,
   UserPlus,
 } from "lucide-react";
 
-const DEMO_ACCOUNTS = [
-  {
-    label: "Manager / Admin",
-    name: "Alex Morgan",
-    identifier: "manager@metaleads.local",
-    role: "MANAGER",
-  },
-  {
-    label: "Agent 1",
-    name: "Riya Kapoor",
-    identifier: "riya@metaleads.local",
-    role: "AGENT",
-  },
-  {
-    label: "Agent 2",
-    name: "Arjun Malhotra",
-    identifier: "arjun@metaleads.local",
-    role: "AGENT",
-  },
-  {
-    label: "Agent 3",
-    name: "Meera Joshi",
-    identifier: "meera@metaleads.local",
-    role: "AGENT",
-  },
-];
-
 export default function LoginPage() {
   const router = useRouter();
-  const [mode, setMode] = useState<"LOGIN" | "REGISTER">("LOGIN");
-  const [identifier, setIdentifier] = useState("manager@metaleads.local");
-  const [password, setPassword] = useState("Demo@123");
+  const [mode, setMode] = useState<"LOGIN" | "REGISTER" | "RESET">("LOGIN");
+  const [resetTab, setResetTab] = useState<"AGENT" | "MANAGER">("AGENT");
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+
+  // Password recovery state
+  const [agentResetPassword, setAgentResetPassword] = useState("");
+  const [managerResetEmail, setManagerResetEmail] = useState("");
+  const [managerOtpSent, setManagerOtpSent] = useState(false);
+  const [managerOtp, setManagerOtp] = useState("");
+  const [managerNewPassword, setManagerNewPassword] = useState("");
 
   // IP registration fields
   const [detectedIp, setDetectedIp] = useState<string>("...");
@@ -143,6 +124,90 @@ export default function LoginPage() {
     }
   }
 
+  async function handleAgentResetSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/agent-forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newPassword: agentResetPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Failed to submit password reset request.");
+      } else {
+        setSuccessMsg(data.message);
+        setAgentResetPassword("");
+      }
+    } catch {
+      setError("Network error while submitting password reset.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleManagerRequestOtp(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: managerResetEmail }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Failed to send verification code.");
+      } else {
+        setManagerOtpSent(true);
+        setSuccessMsg(data.message);
+      }
+    } catch {
+      setError("Network error while sending verification code.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleManagerVerifyOtp(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: managerResetEmail,
+          otp: managerOtp,
+          newPassword: managerNewPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Failed to reset password.");
+      } else {
+        setMode("LOGIN");
+        setIdentifier(managerResetEmail.trim().toLowerCase());
+        setPassword("");
+        setManagerOtpSent(false);
+        setManagerOtp("");
+        setManagerNewPassword("");
+        setSuccessMsg(data.message);
+      }
+    } catch {
+      setError("Network error while resetting password.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <div className="flex min-h-screen flex-col justify-center bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-4 py-12">
       <div className="mx-auto w-full max-w-md rounded-2xl border border-white/10 bg-white p-8 shadow-2xl">
@@ -159,36 +224,56 @@ export default function LoginPage() {
         </div>
 
         {/* Mode Tabs */}
-        <div className="mb-5 grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setMode("LOGIN");
-              setError(null);
-            }}
-            className={`rounded-lg py-2 text-xs font-semibold transition ${
-              mode === "LOGIN"
-                ? "bg-white text-indigo-700 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("REGISTER");
-              setError(null);
-            }}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              mode === "REGISTER"
-                ? "bg-white text-indigo-700 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <UserPlus className="h-3.5 w-3.5" /> Agent Sign Up (IP)
-          </button>
-        </div>
+        {mode === "RESET" ? (
+          <div className="mb-5 flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <KeyRound className="h-4 w-4 text-indigo-600" />
+              Recover Account
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("LOGIN");
+                setError(null);
+                setSuccessMsg(null);
+              }}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Back to Sign In
+            </button>
+          </div>
+        ) : (
+          <div className="mb-5 grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("LOGIN");
+                setError(null);
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition ${
+                mode === "LOGIN"
+                  ? "bg-white text-indigo-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("REGISTER");
+                setError(null);
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                mode === "REGISTER"
+                  ? "bg-white text-indigo-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <UserPlus className="h-3.5 w-3.5" /> Agent Sign Up (IP)
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
@@ -229,15 +314,32 @@ export default function LoginPage() {
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                  placeholder="192.168.1.25 or manager@metaleads.local"
+                  placeholder="192.168.1.25 or tech@guttify.com"
                 />
               </div>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Password
-              </label>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-700">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("RESET");
+                    setResetTab(identifier.includes("@") ? "MANAGER" : "AGENT");
+                    if (identifier.includes("@")) {
+                      setManagerResetEmail(identifier);
+                    }
+                    setError(null);
+                    setSuccessMsg(null);
+                  }}
+                  className="text-[11px] font-semibold text-indigo-600 hover:underline"
+                >
+                  Forgot password?
+                </button>
+              </div>
               <div className="relative">
                 <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
                 <input
@@ -259,7 +361,7 @@ export default function LoginPage() {
               {loading ? "Signing in..." : "Sign In"}
             </button>
           </form>
-        ) : (
+        ) : mode === "REGISTER" ? (
           <form onSubmit={handleRegisterSubmit} className="space-y-4">
             <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs">
               <div className="flex items-center justify-between font-semibold text-indigo-950">
@@ -342,43 +444,191 @@ export default function LoginPage() {
               {loading ? "Submitting..." : "Create Agent Account"}
             </button>
           </form>
-        )}
-
-        <div className="mt-6 border-t border-slate-100 pt-5">
-          <div className="mb-2.5 text-xs font-semibold tracking-wide text-slate-500 uppercase">
-            Quick Demo Accounts (Password: Demo@123)
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {DEMO_ACCOUNTS.map((acc) => (
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
               <button
-                key={acc.identifier}
                 type="button"
-                disabled={loading}
                 onClick={() => {
-                  setMode("LOGIN");
-                  setIdentifier(acc.identifier);
-                  setPassword("Demo@123");
-                  submitLogin(acc.identifier, "Demo@123");
+                  setResetTab("AGENT");
+                  setError(null);
+                  setSuccessMsg(null);
                 }}
-                className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left transition hover:border-indigo-300 hover:bg-indigo-50"
+                className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                  resetTab === "AGENT"
+                    ? "bg-white text-indigo-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
               >
-                {acc.role === "MANAGER" ? (
-                  <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-600" />
-                ) : (
-                  <PhoneCall className="h-4 w-4 shrink-0 text-emerald-600" />
-                )}
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold text-slate-800">
-                    {acc.name}
+                Agent (Private IP)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTab("MANAGER");
+                  setError(null);
+                  setSuccessMsg(null);
+                }}
+                className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                  resetTab === "MANAGER"
+                    ? "bg-white text-indigo-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Manager (Email SMTP)
+              </button>
+            </div>
+
+            {resetTab === "AGENT" ? (
+              <form onSubmit={handleAgentResetSubmit} className="space-y-4">
+                <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs">
+                  <div className="flex items-center justify-between font-semibold text-indigo-950">
+                    <span className="flex items-center gap-1.5">
+                      <Globe className="h-3.5 w-3.5 text-indigo-600" />
+                      {isPrivateLan ? "Detected Private IP" : "Detected IP"}
+                    </span>
+                    <span className="rounded-md bg-white px-2 py-0.5 font-mono text-xs font-bold text-indigo-700 shadow-2xs">
+                      {detectedIp}
+                    </span>
                   </div>
-                  <div className="truncate text-[10px] text-slate-500">
-                    {acc.label}
+                  <p className="mt-1.5 text-[11px] text-indigo-800/80">
+                    Submit a new password from your registered private IP. Your Manager will approve the reset in Settings.
+                  </p>
+                  {ipAccountStatus ? (
+                    <div className="mt-2 rounded-md bg-white/90 px-2.5 py-1.5 text-[11px] font-medium text-slate-800">
+                      Account: <strong>{ipAccountStatus.name}</strong> (
+                      {ipAccountStatus.approvalStatus})
+                    </div>
+                  ) : (
+                    <div className="mt-2 rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
+                      No agent account found for {detectedIp}.
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    New Password (min 6 chars) *
+                  </label>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={agentResetPassword}
+                      onChange={(e) => setAgentResetPassword(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                      placeholder="••••••••"
+                    />
                   </div>
                 </div>
-              </button>
-            ))}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                >
+                  {loading ? "Submitting..." : "Request Password Reset"}
+                </button>
+              </form>
+            ) : !managerOtpSent ? (
+              <form onSubmit={handleManagerRequestOtp} className="space-y-4">
+                <p className="text-xs text-slate-600">
+                  Enter your Manager email address to receive a 6-digit reset verification code via SMTP.
+                </p>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Manager Email *
+                  </label>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="email"
+                      required
+                      value={managerResetEmail}
+                      onChange={(e) => setManagerResetEmail(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                      placeholder="tech@guttify.com"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                >
+                  {loading ? "Sending code..." : "Send Reset Code"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleManagerVerifyOtp} className="space-y-4">
+                <div className="flex items-center justify-between text-xs text-slate-600">
+                  <span>
+                    Code sent to <strong>{managerResetEmail}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagerOtpSent(false);
+                      setManagerOtp("");
+                      setError(null);
+                      setSuccessMsg(null);
+                    }}
+                    className="font-semibold text-indigo-600 hover:underline"
+                  >
+                    Change email
+                  </button>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    6-Digit Verification Code *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={6}
+                    pattern="\d{6}"
+                    value={managerOtp}
+                    onChange={(e) =>
+                      setManagerOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-center font-mono text-base tracking-[0.3em] text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                    placeholder="000000"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    New Password (min 6 chars) *
+                  </label>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={managerNewPassword}
+                      onChange={(e) => setManagerNewPassword(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                      placeholder="••••••••"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                >
+                  {loading ? "Updating..." : "Verify & Reset Password"}
+                </button>
+              </form>
+            )}
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

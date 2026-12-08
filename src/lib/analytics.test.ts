@@ -23,6 +23,7 @@ describe("getDashboardAnalytics", () => {
       { id: "l1", status: "ORDER_SUBMITTED", assignedAgentId: "ag1", receivedAt: now },
       { id: "l2", status: "ORDER_SUBMITTED", assignedAgentId: "ag1", receivedAt: now },
       { id: "l3", status: "CONTACTED", assignedAgentId: "ag1", receivedAt: now },
+      { id: "l3b", status: "WRONG_NUMBER", assignedAgentId: "ag1", receivedAt: now },
       { id: "l4", status: "ORDER_SUBMITTED", assignedAgentId: "ag2", receivedAt: now },
       { id: "l5", status: "ASSIGNED", assignedAgentId: "ag2", receivedAt: now },
       { id: "l6", status: "NEW", assignedAgentId: null, receivedAt: now },
@@ -86,8 +87,8 @@ describe("getDashboardAnalytics", () => {
 
     const result = await getDashboardAnalytics();
 
-    expect(result.summary.totalLeadsCame).toBe(6);
-    expect(result.summary.totalLeadsDistributed).toBe(5);
+    expect(result.summary.totalLeadsCame).toBe(7);
+    expect(result.summary.totalLeadsDistributed).toBe(5); // l3b (WRONG_NUMBER) excluded
     expect(result.summary.unassignedLeads).toBe(1);
     expect(result.summary.ordersDispatched).toBe(2);
     expect(result.summary.ordersConfirmed).toBe(1);
@@ -99,6 +100,7 @@ describe("getDashboardAnalytics", () => {
     expect(riya).toMatchObject({
       leadsAllowed: 10,
       leadsDistributed: 3,
+      activeLeadsCount: 2,
       ordersDispatched: 1,
       conversionRate: 33.3,
       dailyInTransitAmount: 1500,
@@ -110,6 +112,7 @@ describe("getDashboardAnalytics", () => {
     expect(arjun).toMatchObject({
       leadsAllowed: null,
       leadsDistributed: 2,
+      activeLeadsCount: 1,
       ordersDispatched: 1,
       conversionRate: 50,
       dailyInTransitAmount: 3000,

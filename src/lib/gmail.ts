@@ -11,6 +11,128 @@ const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/userinfo.email",
 ];
 
+export interface ResolvedGmailConnection {
+  source: "ENV" | "SETTINGS";
+  authMethod: "IMAP" | "OAUTH2";
+  emailAddress: string;
+  imapHost: string;
+  imapPort: number;
+  imapPassword: string | null;
+  accessToken: string | null;
+  refreshToken: string | null;
+  expiryDate: bigint | null;
+  searchQuery: string;
+  autoSyncEnabled: boolean;
+  autoSyncIntervalMinutes: number;
+  lastImapUid: number | null;
+  lastSyncedAt: Date | null;
+}
+
+export function getEnvGmailImapConfig(): {
+  emailAddress: string;
+  appPassword: string;
+  imapHost: string;
+  imapPort: number;
+} | null {
+  const emailAddress =
+    process.env.GMAIL_IMAP_EMAIL?.trim() ||
+    process.env.GMAIL_EMAIL?.trim() ||
+    "";
+  const rawPassword =
+    process.env.GMAIL_IMAP_APP_PASSWORD ||
+    process.env.GMAIL_IMAP_PASSWORD ||
+    "";
+  const appPassword = rawPassword.replace(/\s+/g, "");
+  const imapHost = process.env.GMAIL_IMAP_HOST?.trim() || "imap.gmail.com";
+  const parsedPort = parseInt(process.env.GMAIL_IMAP_PORT || "993", 10);
+  const imapPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 993;
+
+  if (
+    !emailAddress ||
+    !appPassword ||
+    emailAddress.startsWith("your-") ||
+    appPassword.startsWith("your-")
+  ) {
+    return null;
+  }
+
+  return { emailAddress, appPassword, imapHost, imapPort };
+}
+
+export async function resolveGmailConnection(): Promise<ResolvedGmailConnection | null> {
+  const row = await prisma.gmailConnection.findUnique({ where: { id: 1 } });
+  const defaultQuery =
+    process.env.GMAIL_DEFAULT_QUERY?.trim() || DEFAULT_GMAIL_SEARCH_QUERY;
+  const searchQuery = row?.searchQuery?.trim() || defaultQuery;
+  const autoSyncEnabled = row?.autoSyncEnabled ?? true;
+  const autoSyncIntervalMinutes = row?.autoSyncIntervalMinutes ?? 2;
+
+  const envImap = getEnvGmailImapConfig();
+  if (envImap) {
+    const sameMailbox = row?.emailAddress?.trim() === envImap.emailAddress;
+    return {
+      source: "ENV",
+      authMethod: "IMAP",
+      emailAddress: envImap.emailAddress,
+      imapHost: envImap.imapHost,
+      imapPort: envImap.imapPort,
+      imapPassword: envImap.appPassword,
+      accessToken: null,
+      refreshToken: null,
+      expiryDate: null,
+      searchQuery,
+      autoSyncEnabled,
+      autoSyncIntervalMinutes,
+      lastImapUid: sameMailbox ? row?.lastImapUid ?? null : null,
+      lastSyncedAt: sameMailbox ? row?.lastSyncedAt ?? null : null,
+    };
+  }
+
+  if (!row) {
+    return null;
+  }
+
+  if (row.authMethod === "IMAP" && row.emailAddress && row.imapPassword) {
+    return {
+      source: "SETTINGS",
+      authMethod: "IMAP",
+      emailAddress: row.emailAddress,
+      imapHost: row.imapHost || "imap.gmail.com",
+      imapPort: row.imapPort || 993,
+      imapPassword: row.imapPassword,
+      accessToken: null,
+      refreshToken: null,
+      expiryDate: null,
+      searchQuery,
+      autoSyncEnabled,
+      autoSyncIntervalMinutes,
+      lastImapUid: row.lastImapUid,
+      lastSyncedAt: row.lastSyncedAt,
+    };
+  }
+
+  if (row.accessToken || row.refreshToken) {
+    return {
+      source: "SETTINGS",
+      authMethod: "OAUTH2",
+      emailAddress: row.emailAddress ?? "",
+      imapHost: row.imapHost || "imap.gmail.com",
+      imapPort: row.imapPort || 993,
+      imapPassword: null,
+      accessToken: row.accessToken,
+      refreshToken: row.refreshToken,
+      expiryDate: row.expiryDate,
+      searchQuery,
+      autoSyncEnabled,
+      autoSyncIntervalMinutes,
+      lastImapUid: null,
+      lastSyncedAt: row.lastSyncedAt,
+    };
+  }
+
+  return null;
+}
+
 export function isGoogleOAuthConfigured(): boolean {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim() || "";
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || "";
@@ -131,6 +253,7 @@ export async function connectGmailImap(params: {
       imapHost,
       imapPort,
       imapPassword: cleanPass,
+      lastImapUid: null,
       searchQuery: query,
     },
     create: {
@@ -140,6 +263,7 @@ export async function connectGmailImap(params: {
       imapHost,
       imapPort,
       imapPassword: cleanPass,
+      lastImapUid: null,
       searchQuery: query,
     },
   });
@@ -184,6 +308,8 @@ function extractEmailBody(payload?: gmail_v1.Schema$MessagePart): string {
   return "";
 }
 
+let syncInProgress = false;
+
 async function syncGmailImapLeads(
   connection: {
     emailAddress: string | null;
@@ -191,6 +317,7 @@ async function syncGmailImapLeads(
     imapPort: number;
     imapPassword: string | null;
     searchQuery: string;
+    lastImapUid: number | null;
   },
   triggeredBy: "MANUAL" | "AUTO"
 ) {
@@ -214,6 +341,8 @@ async function syncGmailImapLeads(
   let leadsCreated = 0;
   let duplicatesSkipped = 0;
   const errorMessages: string[] = [];
+  const watermark = connection.lastImapUid ?? 0;
+  let maxSeenUid = watermark;
 
   await client.connect();
 
@@ -230,7 +359,10 @@ async function syncGmailImapLeads(
         uids = await client.search({ all: true }, { uid: true });
       }
 
-      const recentUids = Array.isArray(uids) ? uids.slice(-25) : [];
+      const allUids = Array.isArray(uids) ? uids : [];
+      const incrementalUids =
+        watermark > 0 ? allUids.filter((u) => u > watermark) : allUids;
+      const recentUids = incrementalUids.slice(-200);
 
       if (recentUids.length > 0) {
         for await (const msg of client.fetch(
@@ -238,6 +370,9 @@ async function syncGmailImapLeads(
           { uid: true, envelope: true, internalDate: true, source: true },
           { uid: true }
         )) {
+          if (msg.uid > maxSeenUid) {
+            maxSeenUid = msg.uid;
+          }
           messagesScanned += 1;
 
           const dedupId =
@@ -320,12 +455,30 @@ async function syncGmailImapLeads(
     await client.logout().catch(() => client.close());
   }
 
-  const errors = errorMessages.length > 0 ? errorMessages.join("; ") : null;
+  const imapErrors = errorMessages.length > 0 ? errorMessages.join("; ") : null;
 
   await prisma.$transaction([
-    prisma.gmailConnection.update({
+    prisma.gmailConnection.upsert({
       where: { id: 1 },
-      data: { lastSyncedAt: new Date() },
+      update: {
+        authMethod: "IMAP",
+        emailAddress: connection.emailAddress,
+        imapHost: connection.imapHost || "imap.gmail.com",
+        imapPort: connection.imapPort || 993,
+        searchQuery: connection.searchQuery,
+        lastSyncedAt: new Date(),
+        ...(maxSeenUid > watermark ? { lastImapUid: maxSeenUid } : {}),
+      },
+      create: {
+        id: 1,
+        authMethod: "IMAP",
+        emailAddress: connection.emailAddress,
+        imapHost: connection.imapHost || "imap.gmail.com",
+        imapPort: connection.imapPort || 993,
+        searchQuery: connection.searchQuery,
+        lastSyncedAt: new Date(),
+        ...(maxSeenUid > watermark ? { lastImapUid: maxSeenUid } : {}),
+      },
     }),
     prisma.syncLog.create({
       data: {
@@ -333,7 +486,7 @@ async function syncGmailImapLeads(
         messagesScanned,
         leadsCreated,
         duplicatesSkipped,
-        errors,
+        errors: imapErrors,
       },
     }),
   ]);
@@ -342,7 +495,7 @@ async function syncGmailImapLeads(
     messagesScanned,
     leadsCreated,
     duplicatesSkipped,
-    errors,
+    errors: imapErrors,
   };
 }
 
@@ -354,145 +507,155 @@ export async function syncGmailLeads(
   duplicatesSkipped: number;
   errors: string | null;
 }> {
-  const connection = await prisma.gmailConnection.findUnique({
-    where: { id: 1 },
-  });
-
-  if (!connection) {
-    throw new Error("Gmail is not connected yet. Connect Gmail in Settings first.");
+  if (syncInProgress) {
+    throw new Error("A Gmail sync is already in progress.");
   }
 
-  if (
-    connection.authMethod === "IMAP" &&
-    connection.emailAddress &&
-    connection.imapPassword
-  ) {
-    return syncGmailImapLeads(connection, triggeredBy);
-  }
+  syncInProgress = true;
+  try {
+    const connection = await resolveGmailConnection();
 
-  if (!connection.accessToken && !connection.refreshToken) {
-    throw new Error("Gmail is not connected yet. Connect Gmail in Settings first.");
-  }
-
-  const oauth2Client = createOAuth2Client();
-  oauth2Client.setCredentials({
-    access_token: connection.accessToken ?? undefined,
-    refresh_token: connection.refreshToken ?? undefined,
-    expiry_date: connection.expiryDate ? Number(connection.expiryDate) : undefined,
-  });
-
-  oauth2Client.on("tokens", async (tokens) => {
-    await prisma.gmailConnection.update({
-      where: { id: 1 },
-      data: {
-        accessToken: tokens.access_token ?? undefined,
-        refreshToken: tokens.refresh_token ?? undefined,
-        expiryDate: tokens.expiry_date ? BigInt(tokens.expiry_date) : undefined,
-      },
-    });
-  });
-
-  const gmail = google.gmail({ version: "v1", auth: oauth2Client });
-  const listRes = await gmail.users.messages.list({
-    userId: "me",
-    q: connection.searchQuery,
-    maxResults: 25,
-  });
-
-  const messageRefs = listRes.data.messages ?? [];
-  let messagesScanned = 0;
-  let leadsCreated = 0;
-  let duplicatesSkipped = 0;
-  const errorMessages: string[] = [];
-
-  for (const ref of messageRefs) {
-    if (!ref.id) continue;
-    messagesScanned += 1;
-
-    const existing = await prisma.lead.findUnique({
-      where: { gmailMessageId: ref.id },
-      select: { id: true },
-    });
-    if (existing) {
-      duplicatesSkipped += 1;
-      continue;
+    if (!connection) {
+      throw new Error(
+        "Gmail is not connected yet. Connect Gmail in Settings or configure GMAIL_IMAP_EMAIL & GMAIL_IMAP_APP_PASSWORD in .env."
+      );
     }
 
-    try {
-      const msgRes = await gmail.users.messages.get({
-        userId: "me",
-        id: ref.id,
-        format: "full",
-      });
+    if (
+      connection.authMethod === "IMAP" &&
+      connection.emailAddress &&
+      connection.imapPassword
+    ) {
+      return await syncGmailImapLeads(connection, triggeredBy);
+    }
 
-      const headers = msgRes.data.payload?.headers ?? [];
-      const subject =
-        headers.find((h) => h.name?.toLowerCase() === "subject")?.value ?? "";
-      const body =
-        extractEmailBody(msgRes.data.payload) || msgRes.data.snippet || "";
-      const parsed = parseMetaLeadEmail(body, subject, {
-        ignoreEmails: connection.emailAddress ? [connection.emailAddress] : [],
-      });
+    if (!connection.accessToken && !connection.refreshToken) {
+      throw new Error("Gmail is not connected yet. Connect Gmail in Settings first.");
+    }
 
-      if (!parsed) {
-        errorMessages.push(`Message ${ref.id}: Could not extract lead fields`);
+    const oauth2Client = createOAuth2Client();
+    oauth2Client.setCredentials({
+      access_token: connection.accessToken ?? undefined,
+      refresh_token: connection.refreshToken ?? undefined,
+      expiry_date: connection.expiryDate ? Number(connection.expiryDate) : undefined,
+    });
+
+    oauth2Client.on("tokens", async (tokens) => {
+      await prisma.gmailConnection.update({
+        where: { id: 1 },
+        data: {
+          accessToken: tokens.access_token ?? undefined,
+          refreshToken: tokens.refresh_token ?? undefined,
+          expiryDate: tokens.expiry_date ? BigInt(tokens.expiry_date) : undefined,
+        },
+      });
+    });
+
+    const gmail = google.gmail({ version: "v1", auth: oauth2Client });
+    const listRes = await gmail.users.messages.list({
+      userId: "me",
+      q: connection.searchQuery,
+      maxResults: 200,
+    });
+
+    const messageRefs = listRes.data.messages ?? [];
+    let messagesScanned = 0;
+    let leadsCreated = 0;
+    let duplicatesSkipped = 0;
+    const oauthErrorMessages: string[] = [];
+
+    for (const ref of messageRefs) {
+      if (!ref.id) continue;
+      messagesScanned += 1;
+
+      const existing = await prisma.lead.findUnique({
+        where: { gmailMessageId: ref.id },
+        select: { id: true },
+      });
+      if (existing) {
+        duplicatesSkipped += 1;
         continue;
       }
 
-      const receivedAt = msgRes.data.internalDate
-        ? new Date(Number(msgRes.data.internalDate))
-        : new Date();
-
-      await prisma.$transaction(async (tx) => {
-        const lead = await tx.lead.create({
-          data: {
-            gmailMessageId: ref.id,
-            source: "GMAIL",
-            name: parsed.name,
-            phone: parsed.phone,
-            email: parsed.email,
-            campaignName: parsed.campaignName,
-            formName: parsed.formName,
-            city: parsed.city,
-            notes: parsed.notes,
-            rawEmailSnippet: body.slice(0, 1200),
-            status: "NEW",
-            receivedAt,
-          },
+      try {
+        const msgRes = await gmail.users.messages.get({
+          userId: "me",
+          id: ref.id,
+          format: "full",
         });
 
-        await assignLeadRoundRobin(tx, lead.id);
-      });
+        const headers = msgRes.data.payload?.headers ?? [];
+        const subject =
+          headers.find((h) => h.name?.toLowerCase() === "subject")?.value ?? "";
+        const body =
+          extractEmailBody(msgRes.data.payload) || msgRes.data.snippet || "";
+        const parsed = parseMetaLeadEmail(body, subject, {
+          ignoreEmails: connection.emailAddress ? [connection.emailAddress] : [],
+        });
 
-      leadsCreated += 1;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Unknown parse error";
-      errorMessages.push(`Message ${ref.id}: ${message}`);
+        if (!parsed) {
+          oauthErrorMessages.push(`Message ${ref.id}: Could not extract lead fields`);
+          continue;
+        }
+
+        const receivedAt = msgRes.data.internalDate
+          ? new Date(Number(msgRes.data.internalDate))
+          : new Date();
+
+        await prisma.$transaction(async (tx) => {
+          const lead = await tx.lead.create({
+            data: {
+              gmailMessageId: ref.id,
+              source: "GMAIL",
+              name: parsed.name,
+              phone: parsed.phone,
+              email: parsed.email,
+              campaignName: parsed.campaignName,
+              formName: parsed.formName,
+              city: parsed.city,
+              notes: parsed.notes,
+              rawEmailSnippet: body.slice(0, 1200),
+              status: "NEW",
+              receivedAt,
+            },
+          });
+
+          await assignLeadRoundRobin(tx, lead.id);
+        });
+
+        leadsCreated += 1;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown parse error";
+        oauthErrorMessages.push(`Message ${ref.id}: ${message}`);
+      }
     }
+
+    const oauthErrors =
+      oauthErrorMessages.length > 0 ? oauthErrorMessages.join("; ") : null;
+
+    await prisma.$transaction([
+      prisma.gmailConnection.update({
+        where: { id: 1 },
+        data: { lastSyncedAt: new Date() },
+      }),
+      prisma.syncLog.create({
+        data: {
+          triggeredBy,
+          messagesScanned,
+          leadsCreated,
+          duplicatesSkipped,
+          errors: oauthErrors,
+        },
+      }),
+    ]);
+
+    return {
+      messagesScanned,
+      leadsCreated,
+      duplicatesSkipped,
+      errors: oauthErrors,
+    };
+  } finally {
+    syncInProgress = false;
   }
-
-  const errors = errorMessages.length > 0 ? errorMessages.join("; ") : null;
-
-  await prisma.$transaction([
-    prisma.gmailConnection.update({
-      where: { id: 1 },
-      data: { lastSyncedAt: new Date() },
-    }),
-    prisma.syncLog.create({
-      data: {
-        triggeredBy,
-        messagesScanned,
-        leadsCreated,
-        duplicatesSkipped,
-        errors,
-      },
-    }),
-  ]);
-
-  return {
-    messagesScanned,
-    leadsCreated,
-    duplicatesSkipped,
-    errors,
-  };
 }

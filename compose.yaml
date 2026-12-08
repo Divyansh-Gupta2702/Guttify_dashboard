@@ -1,0 +1,56 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: meta-leads-crm:latest
+    container_name: meta-leads-crm
+    restart: unless-stopped
+    # Note: Bridge port mapping NATs incoming traffic to Docker's gateway IP (e.g. 172.18.0.1).
+    # On Linux hosts, to detect each agent's real LAN IP during signup, remove `ports:` and enable:
+    # network_mode: host
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      DATABASE_URL: "file:/app/data/crm.db"
+      AUTO_DB_PUSH: "${AUTO_DB_PUSH:-true}"
+      AUTO_DB_SEED: "${AUTO_DB_SEED:-true}"
+      AUTH_SECRET: "${AUTH_SECRET:-change-this-to-a-long-random-secret}"
+      GMAIL_IMAP_EMAIL: "${GMAIL_IMAP_EMAIL:-}"
+      GMAIL_IMAP_APP_PASSWORD: "${GMAIL_IMAP_APP_PASSWORD:-}"
+      GMAIL_IMAP_HOST: "${GMAIL_IMAP_HOST:-imap.gmail.com}"
+      GMAIL_IMAP_PORT: "${GMAIL_IMAP_PORT:-993}"
+      SMTP_HOST: "${SMTP_HOST:-smtp.gmail.com}"
+      SMTP_PORT: "${SMTP_PORT:-465}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASS: "${SMTP_PASS:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      GOOGLE_REDIRECT_URI: "${GOOGLE_REDIRECT_URI:-http://localhost:3000/api/gmail/callback}"
+      GMAIL_DEFAULT_QUERY: '${GMAIL_DEFAULT_QUERY:-from:facebookmail.com OR from:privyr.com OR subject:"New lead" OR subject:"Assigned Lead"}'
+      SHIPROCKET_EMAIL: "${SHIPROCKET_EMAIL:-}"
+      SHIPROCKET_PASSWORD: "${SHIPROCKET_PASSWORD:-}"
+      SHIPROCKET_PICKUP_POSTCODE: "${SHIPROCKET_PICKUP_POSTCODE:-110030}"
+      INTERNAL_CRON_SECRET: "${INTERNAL_CRON_SECRET:-}"
+      HOST_LAN_IP: "${HOST_LAN_IP:-}"
+    volumes:
+      - crm_data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  crm_data:

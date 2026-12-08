@@ -8,9 +8,9 @@ import {
   Phone,
   PhoneCall,
   Plus,
+  RotateCcw,
   Search,
   Send,
-  Sparkles,
   UserPlus,
   X,
 } from "lucide-react";
@@ -90,6 +90,9 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [agentFilter, setAgentFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalLeads, setTotalLeads] = useState(0);
 
   const [selectedLead, setSelectedLead] = useState<LeadDetail | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
@@ -116,6 +119,8 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const loadLeads = useCallback(async () => {
     setLoading(true);
     const params = new URLSearchParams();
+    params.set("page", String(page));
+    params.set("pageSize", "50");
     if (statusFilter !== "ALL") params.set("status", statusFilter);
     if (agentFilter) params.set("agentId", agentFilter);
     if (search.trim()) params.set("search", search.trim());
@@ -124,9 +129,11 @@ function LeadsContent({ user }: { user: ClientUser }) {
     if (res.ok) {
       const json = await res.json();
       setLeads(json.leads);
+      setTotalPages(json.totalPages ?? 1);
+      setTotalLeads(json.total ?? json.leads.length);
     }
     setLoading(false);
-  }, [statusFilter, agentFilter, search]);
+  }, [statusFilter, agentFilter, search, page]);
 
   useEffect(() => {
     loadLeads();
@@ -191,7 +198,8 @@ function LeadsContent({ user }: { user: ClientUser }) {
     if (!selectedLead) return;
     setDrawerError(null);
     setSavingCall(true);
-    const isEdit = Boolean(selectedLead.order);
+    const isReorder = selectedLead.order?.status === "CANCELLED";
+    const isEdit = Boolean(selectedLead.order) && !isReorder;
     const summaryLabel = payload.items
       .map((i) => `${i.productName} ×${i.quantity}`)
       .join(", ");
@@ -202,7 +210,13 @@ function LeadsContent({ user }: { user: ClientUser }) {
         status: "ORDER_SUBMITTED",
         callNotes:
           callNotes ||
-          `${isEdit ? "Order details updated" : "Order placed"}: ${summaryLabel}`,
+          `${
+            isReorder
+              ? "Order reordered"
+              : isEdit
+              ? "Order details updated"
+              : "Order placed"
+          }: ${summaryLabel}`,
         order: payload,
       }),
     });
@@ -213,7 +227,9 @@ function LeadsContent({ user }: { user: ClientUser }) {
       setEditingOrder(false);
       setCallNotes("");
       setToast(
-        isEdit
+        isReorder
+          ? "Order reordered and sent to Manager for confirmation!"
+          : isEdit
           ? "Order details updated!"
           : "Order placed and sent to Manager for confirmation & dispatch!"
       );
@@ -237,19 +253,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
       const json = await res.json();
       setSelectedLead(json.lead);
       setToast("Lead reassigned.");
-      await loadLeads();
-    }
-  }
-
-  async function handleSimulateThree() {
-    const res = await fetch("/api/leads/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "batch", count: 3 }),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      setToast(`Simulated & distributed ${json.leadsCreated} Meta leads.`);
       await loadLeads();
     }
   }
@@ -294,20 +297,12 @@ function LeadsContent({ user }: { user: ClientUser }) {
         </div>
 
         {user.role === "MANAGER" && (
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Lead
-            </button>
-            <button
-              onClick={handleSimulateThree}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> Simulate 3 Leads
-            </button>
-          </div>
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Lead
+          </button>
         )}
       </div>
 
@@ -330,7 +325,10 @@ function LeadsContent({ user }: { user: ClientUser }) {
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             placeholder="Search by name, phone, city, or campaign..."
             className="w-full rounded-lg border border-slate-200 py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500"
           />
@@ -338,7 +336,10 @@ function LeadsContent({ user }: { user: ClientUser }) {
 
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
           className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
         >
           <option value="ALL">All Statuses</option>
@@ -352,7 +353,10 @@ function LeadsContent({ user }: { user: ClientUser }) {
         {user.role === "MANAGER" && (
           <select
             value={agentFilter}
-            onChange={(e) => setAgentFilter(e.target.value)}
+            onChange={(e) => {
+              setAgentFilter(e.target.value);
+              setPage(1);
+            }}
             className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
           >
             <option value="">All Agents</option>
@@ -454,6 +458,30 @@ function LeadsContent({ user }: { user: ClientUser }) {
               )}
             </tbody>
           </table>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-xs text-slate-600">
+          <span>
+            Showing page <strong>{page}</strong> of{" "}
+            <strong>{totalPages}</strong> ({totalLeads} total leads)
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page >= totalPages || loading}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Next
+            </button>
+          </div>
         </div>
       </div>
 
@@ -562,6 +590,16 @@ function LeadsContent({ user }: { user: ClientUser }) {
                             {editingOrder ? "Cancel Edit" : "Edit Order"}
                           </button>
                         )}
+                        {selectedLead.order.status === "CANCELLED" && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingOrder((v) => !v)}
+                            className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            {editingOrder ? "Cancel Reorder" : "Reorder"}
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -571,7 +609,11 @@ function LeadsContent({ user }: { user: ClientUser }) {
                           key={selectedLead.order.id + "-edit"}
                           onSubmit={handleSubmitOrder}
                           submitting={savingCall}
-                          submitLabel="Save Updated Order Details"
+                          submitLabel={
+                            selectedLead.order.status === "CANCELLED"
+                              ? "Place Reorder & Send to Manager"
+                              : "Save Updated Order Details"
+                          }
                           initialValue={{
                             items:
                               selectedLead.order.items &&
@@ -688,7 +730,13 @@ function LeadsContent({ user }: { user: ClientUser }) {
                     <option value="NO_ANSWER">No Answer</option>
                     <option value="CALLBACK_SCHEDULED">Callback Scheduled</option>
                     <option value="NOT_INTERESTED">Not Interested</option>
+                    <option value="WRONG_NUMBER">Wrong Number</option>
                   </select>
+                  <p className="text-xs text-slate-500">
+                    Wrong Number leads are removed from distributed lead and
+                    conversion rate counts. Any available lead is reassigned
+                    automatically.
+                  </p>
                   <textarea
                     rows={2}
                     value={callNotes}
@@ -760,18 +808,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
                     )}
                   </div>
                 </div>
-
-                {/* Raw Scraped Email */}
-                {selectedLead.rawEmailSnippet && (
-                  <div>
-                    <div className="mb-1.5 text-xs font-bold tracking-wide text-slate-500 uppercase">
-                      Scraped Email Payload
-                    </div>
-                    <pre className="max-h-40 overflow-auto rounded-lg bg-slate-900 p-3 text-[11px] whitespace-pre-wrap text-slate-200">
-                      {selectedLead.rawEmailSnippet}
-                    </pre>
-                  </div>
-                )}
               </div>
             )}
           </div>

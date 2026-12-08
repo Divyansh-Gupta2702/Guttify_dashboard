@@ -1,9 +1,21 @@
 import type { Prisma } from "@prisma/client";
 
 /**
- * Picks the next active agent in cyclic round-robin order who has not exceeded
- * their `leadsAllowed` cap (null = unlimited) and assigns the lead within the
- * caller's database transaction.
+ * Only leads that are not marked WRONG_NUMBER and do not have a DISPATCHED
+ * order count toward an agent's active `leadsAllowed` capacity.
+ */
+export const ACTIVE_ASSIGNED_LEAD_WHERE = {
+  status: { not: "WRONG_NUMBER" },
+  OR: [
+    { order: { is: null } },
+    { order: { is: { status: { not: "DISPATCHED" } } } },
+  ],
+};
+
+/**
+ * Picks the next active, approved agent in cyclic round-robin order who has a
+ * positive `leadsAllowed` limit set and has not reached that cap, then assigns
+ * the lead within the caller's database transaction.
  */
 export async function assignLeadRoundRobin(
   tx: Prisma.TransactionClient,
@@ -16,14 +28,20 @@ export async function assignLeadRoundRobin(
       id: true,
       name: true,
       leadsAllowed: true,
-      _count: { select: { assignedLeads: true } },
+      _count: {
+        select: {
+          assignedLeads: {
+            where: ACTIVE_ASSIGNED_LEAD_WHERE,
+          },
+        },
+      },
     },
   });
 
   const eligibleAgents = activeAgents.filter(
     (agent) =>
-      agent.leadsAllowed === null ||
-      agent.leadsAllowed === undefined ||
+      typeof agent.leadsAllowed === "number" &&
+      agent.leadsAllowed > 0 &&
       agent._count.assignedLeads < agent.leadsAllowed
   );
 
@@ -80,4 +98,40 @@ export async function assignLeadRoundRobin(
     assignedAgentId: chosenAgent.id,
     assignedAgentName: chosenAgent.name,
   };
+}
+
+/**
+ * Distributes any remaining unassigned leads in chronological order across
+ * eligible active agents until all unassigned leads are assigned or all
+ * eligible agents reach their `leadsAllowed` limits.
+ */
+export async function distributeUnassignedLeads(
+  tx: Prisma.TransactionClient
+): Promise<{ assignedCount: number }> {
+  const unassignedLeads = await tx.lead.findMany({
+    where: { assignedAgentId: null },
+    orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    select: { id: true },
+  });
+
+  let assignedCount = 0;
+  for (const lead of unassignedLeads) {
+    const result = await assignLeadRoundRobin(tx, lead.id);
+    if (!result.assignedAgentId) {
+      break;
+    }
+    assignedCount += 1;
+  }
+
+  return { assignedCount };
+}
+
+/**
+ * Releases capacity when an agent completes an order (DISPATCHED) and
+ * immediately assigns any waiting unassigned leads up to available limits.
+ */
+export async function handleOrderDispatched(
+  tx: Prisma.TransactionClient
+): Promise<{ assignedCount: number }> {
+  return distributeUnassignedLeads(tx);
 }
