@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS "User" (
   "lastSeenAt" TIMESTAMPTZ,
   "leadsAllowed" INTEGER,
   "dailyTargetAmount" DOUBLE PRECISION NOT NULL DEFAULT 5000,
+  "monthlyTargetAmount" DOUBLE PRECISION NOT NULL DEFAULT 150000,
   "pendingPasswordHash" TEXT,
   "passwordResetRequestedAt" TIMESTAMPTZ,
   "resetOtpHash" TEXT,
@@ -25,6 +26,7 @@ CREATE TABLE IF NOT EXISTS "User" (
   "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "monthlyTargetAmount" DOUBLE PRECISION NOT NULL DEFAULT 150000;
 CREATE INDEX IF NOT EXISTS "User_role_approvalStatus_isActive_idx" ON "User"("role", "approvalStatus", "isActive");
 
 CREATE TABLE IF NOT EXISTS "DistributionState" (

@@ -23,6 +23,9 @@ export interface AgentPerformanceMetric {
   dailyInTransitAmount: number;
   dailyTargetAmount: number;
   dailyTargetHit: boolean;
+  monthlyInTransitAmount: number;
+  monthlyTargetAmount: number;
+  monthlyTargetHit: boolean;
 }
 
 export interface DashboardAnalytics {
@@ -131,8 +134,18 @@ export async function getDashboardAnalytics(
     59,
     999
   );
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const endOfMonth = new Date(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    0,
+    23,
+    59,
+    59,
+    999
+  );
 
-  const [leadsRes, ordersRes, todayDispatchedRes, agentsRes, syncLogsRes] =
+  const [leadsRes, ordersRes, todayDispatchedRes, monthDispatchedRes, agentsRes, syncLogsRes] =
     await Promise.all([
       query<{
         id: string;
@@ -179,6 +192,20 @@ export async function getDashboardAnalytics(
       ),
       query<{
         id: string;
+        agentId: string;
+        totalAmount: number;
+      }>(
+        `SELECT "id", "agentId", "totalAmount"
+         FROM "Order"
+         WHERE "status" = 'DISPATCHED'
+           AND (
+             ("dispatchedAt" >= $1 AND "dispatchedAt" <= $2)
+             OR ("dispatchedAt" IS NULL AND "createdAt" >= $1 AND "createdAt" <= $2)
+           )`,
+        [startOfMonth, endOfMonth]
+      ),
+      query<{
+        id: string;
         name: string;
         email: string | null;
         registeredIp: string | null;
@@ -187,8 +214,9 @@ export async function getDashboardAnalytics(
         lastSeenAt: Date | null;
         leadsAllowed: number | null;
         dailyTargetAmount: number;
+        monthlyTargetAmount: number;
       }>(
-        `SELECT "id", "name", "email", "registeredIp", "isActive", "pausedByManager", "lastSeenAt", "leadsAllowed", "dailyTargetAmount"
+        `SELECT "id", "name", "email", "registeredIp", "isActive", "pausedByManager", "lastSeenAt", "leadsAllowed", "dailyTargetAmount", "monthlyTargetAmount"
          FROM "User"
          WHERE "role" = 'AGENT' AND "approvalStatus" = 'APPROVED'
          ORDER BY "isActive" DESC, "name" ASC`
@@ -218,6 +246,7 @@ export async function getDashboardAnalytics(
   }));
   const orders = ordersRes.rows;
   const todayDispatchedOrders = todayDispatchedRes.rows;
+  const monthDispatchedOrders = monthDispatchedRes.rows;
   const agents = agentsRes.rows;
   const recentSyncLogs = syncLogsRes.rows;
 
@@ -400,6 +429,14 @@ export async function getDashboardAnalytics(
     );
   }
 
+  const agentMonthlyInTransitMap = new Map<string, number>();
+  for (const ord of monthDispatchedOrders) {
+    agentMonthlyInTransitMap.set(
+      ord.agentId,
+      (agentMonthlyInTransitMap.get(ord.agentId) ?? 0) + ord.totalAmount
+    );
+  }
+
   const overallConversionRate = roundPct(
     ordersDispatched,
     totalLeadsDistributed
@@ -426,6 +463,11 @@ export async function getDashboardAnalytics(
     const dailyTargetAmount = agent.dailyTargetAmount ?? 5000;
     const dailyTargetHit =
       dailyTargetAmount > 0 && agentDailyInTransit >= dailyTargetAmount;
+
+    const agentMonthlyInTransit = agentMonthlyInTransitMap.get(agent.id) ?? 0;
+    const monthlyTargetAmount = agent.monthlyTargetAmount ?? 150000;
+    const monthlyTargetHit =
+      monthlyTargetAmount > 0 && agentMonthlyInTransit >= monthlyTargetAmount;
 
     return {
       agentId: agent.id,
@@ -454,6 +496,9 @@ export async function getDashboardAnalytics(
       dailyInTransitAmount: agentDailyInTransit,
       dailyTargetAmount,
       dailyTargetHit,
+      monthlyInTransitAmount: agentMonthlyInTransit,
+      monthlyTargetAmount,
+      monthlyTargetHit,
     };
   });
 

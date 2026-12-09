@@ -26,6 +26,7 @@ export async function GET() {
     lastSeenAt: Date | null;
     leadsAllowed: number | null;
     dailyTargetAmount: number;
+    monthlyTargetAmount: number;
     pendingPasswordHash: string | null;
     passwordResetRequestedAt: Date | null;
     createdAt: Date;
@@ -34,7 +35,7 @@ export async function GET() {
   }>(
     `SELECT u."id", u."name", u."email", u."registeredIp", u."lastLoginIp",
             u."approvalStatus", u."role", u."isActive", u."pausedByManager",
-            u."lastSeenAt", u."leadsAllowed", u."dailyTargetAmount",
+            u."lastSeenAt", u."leadsAllowed", u."dailyTargetAmount", u."monthlyTargetAmount",
             u."pendingPasswordHash", u."passwordResetRequestedAt", u."createdAt",
             (SELECT COUNT(*)::int FROM "Lead" l
              LEFT JOIN "Order" o ON o."leadId" = l."id"
@@ -63,7 +64,11 @@ export async function GET() {
 }
 
 const createAgentSchema = z.object({
-  name: z.string().trim().max(100).optional(),
+  name: z
+    .string()
+    .trim()
+    .min(2, "Agent name must be at least 2 characters.")
+    .max(100, "Agent name must be at most 100 characters."),
   registeredIp: z.string().trim().min(1, "IP address is required.").max(64),
   password: z
     .string()
@@ -71,6 +76,7 @@ const createAgentSchema = z.object({
     .max(128, "Password must be at most 128 characters."),
   leadsAllowed: z.number().int().min(0).max(100_000).nullable().optional(),
   dailyTargetAmount: z.number().min(0).max(10_000_000).optional(),
+  monthlyTargetAmount: z.number().min(0).max(100_000_000).optional(),
 });
 
 export async function POST(request: Request) {
@@ -114,7 +120,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const name = parsed.data.name?.trim() || `Agent (${registeredIp})`;
+  const name = parsed.data.name.trim();
   const passwordHash = await hashPassword(parsed.data.password);
   const { agent, assignedUnassignedCount } = await withTransaction(
     async (tx) => {
@@ -122,9 +128,9 @@ export async function POST(request: Request) {
         `INSERT INTO "User" (
            "id", "name", "email", "registeredIp", "passwordHash", "role",
            "approvalStatus", "isActive", "pausedByManager", "lastSeenAt",
-           "leadsAllowed", "dailyTargetAmount", "createdAt", "updatedAt"
-         ) VALUES ($1, $2, NULL, $3, $4, 'AGENT', 'APPROVED', false, false, NULL, $5, $6, NOW(), NOW())
-         RETURNING "id", "name", "email", "registeredIp", "role", "isActive", "pausedByManager", "leadsAllowed", "dailyTargetAmount", "createdAt"`,
+           "leadsAllowed", "dailyTargetAmount", "monthlyTargetAmount", "createdAt", "updatedAt"
+         ) VALUES ($1, $2, NULL, $3, $4, 'AGENT', 'APPROVED', false, false, NULL, $5, $6, $7, NOW(), NOW())
+         RETURNING "id", "name", "email", "registeredIp", "role", "isActive", "pausedByManager", "leadsAllowed", "dailyTargetAmount", "monthlyTargetAmount", "createdAt"`,
         [
           generateId(),
           name,
@@ -132,6 +138,7 @@ export async function POST(request: Request) {
           passwordHash,
           parsed.data.leadsAllowed ?? null,
           parsed.data.dailyTargetAmount ?? 5000,
+          parsed.data.monthlyTargetAmount ?? 150000,
         ]
       );
 

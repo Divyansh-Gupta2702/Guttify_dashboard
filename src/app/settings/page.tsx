@@ -52,6 +52,7 @@ interface AgentRow {
   isOnline?: boolean;
   leadsAllowed: number | null;
   dailyTargetAmount: number;
+  monthlyTargetAmount: number;
   hasPendingPasswordReset?: boolean;
   passwordResetRequestedAt?: string | null;
   _count: { assignedLeads: number; submittedOrders: number };
@@ -80,14 +81,15 @@ function SettingsContent({ user }: { user: ClientUser }) {
   const [agentPassword, setAgentPassword] = useState("");
   const [agentLeadsAllowed, setAgentLeadsAllowed] = useState("");
   const [agentDailyTarget, setAgentDailyTarget] = useState("5000");
+  const [agentMonthlyTarget, setAgentMonthlyTarget] = useState("150000");
 
   // Inline password reset state
   const [resettingAgentId, setResettingAgentId] = useState<string | null>(null);
   const [resetAgentPassword, setResetAgentPassword] = useState("");
 
-  // Inline agent edits: { [agentId]: { leadsAllowed: string; dailyTarget: string } }
+  // Inline agent edits: { [agentId]: { leadsAllowed: string; dailyTarget: string; monthlyTarget: string } }
   const [agentEdits, setAgentEdits] = useState<
-    Record<string, { leadsAllowed: string; dailyTarget: string }>
+    Record<string, { leadsAllowed: string; dailyTarget: string; monthlyTarget: string }>
   >({});
   const [serverPrivateIps, setServerPrivateIps] = useState<string[]>([]);
   const [inDockerContainer, setInDockerContainer] = useState(false);
@@ -132,11 +134,12 @@ function SettingsContent({ user }: { user: ClientUser }) {
       const aJson = await aRes.json();
       const list = aJson.agents as AgentRow[];
       setAgents(list);
-      const draft: Record<string, { leadsAllowed: string; dailyTarget: string }> = {};
+      const draft: Record<string, { leadsAllowed: string; dailyTarget: string; monthlyTarget: string }> = {};
       for (const ag of list) {
         draft[ag.id] = {
           leadsAllowed: ag.leadsAllowed === null ? "" : String(ag.leadsAllowed),
           dailyTarget: String(ag.dailyTargetAmount ?? 5000),
+          monthlyTarget: String(ag.monthlyTargetAmount ?? 150000),
         };
       }
       setAgentEdits(draft);
@@ -318,6 +321,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
           agentLeadsAllowed.trim() === "" ? null : Number(agentLeadsAllowed),
         dailyTargetAmount:
           agentDailyTarget.trim() === "" ? 5000 : Number(agentDailyTarget),
+        monthlyTargetAmount:
+          agentMonthlyTarget.trim() === "" ? 150000 : Number(agentMonthlyTarget),
       }),
     });
     const json = await res.json();
@@ -330,6 +335,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
     setAgentPassword("");
     setAgentLeadsAllowed("");
     setAgentDailyTarget("5000");
+    setAgentMonthlyTarget("150000");
     setToast({
       type: "success",
       text:
@@ -347,6 +353,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
       draft.leadsAllowed.trim() === "" ? null : Number(draft.leadsAllowed);
     const dailyTargetAmount =
       draft.dailyTarget.trim() === "" ? 0 : Number(draft.dailyTarget);
+    const monthlyTargetAmount =
+      draft.monthlyTarget.trim() === "" ? 0 : Number(draft.monthlyTarget);
 
     if (leadsAllowed !== null && (!Number.isInteger(leadsAllowed) || leadsAllowed < 0)) {
       setToast({
@@ -355,7 +363,12 @@ function SettingsContent({ user }: { user: ClientUser }) {
       });
       return;
     }
-    if (!Number.isFinite(dailyTargetAmount) || dailyTargetAmount < 0) {
+    if (
+      !Number.isFinite(dailyTargetAmount) ||
+      dailyTargetAmount < 0 ||
+      !Number.isFinite(monthlyTargetAmount) ||
+      monthlyTargetAmount < 0
+    ) {
       setToast({ type: "error", text: "Daily target must be 0 or higher." });
       return;
     }
@@ -363,7 +376,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
     const res = await fetch(`/api/agents/${agent.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadsAllowed, dailyTargetAmount }),
+      body: JSON.stringify({ leadsAllowed, dailyTargetAmount, monthlyTargetAmount }),
     });
     if (res.ok) {
       const json = await res.json();
@@ -1005,7 +1018,9 @@ function SettingsContent({ user }: { user: ClientUser }) {
             type="text"
             value={agentName}
             onChange={(e) => setAgentName(e.target.value)}
-            placeholder="Agent Name (optional)"
+            required
+            minLength={2}
+            placeholder="Agent Name"
             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
           />
           <div className="grid grid-cols-2 gap-2">
@@ -1033,6 +1048,20 @@ function SettingsContent({ user }: { user: ClientUser }) {
                 value={agentDailyTarget}
                 onChange={(e) => setAgentDailyTarget(e.target.value)}
                 placeholder="5000"
+                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                Monthly Target (₹)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="500"
+                value={agentMonthlyTarget}
+                onChange={(e) => setAgentMonthlyTarget(e.target.value)}
+                placeholder="150000"
                 className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
               />
             </div>
@@ -1154,6 +1183,9 @@ function SettingsContent({ user }: { user: ClientUser }) {
                             dailyTarget:
                               prev[agent.id]?.dailyTarget ??
                               String(agent.dailyTargetAmount ?? 5000),
+                            monthlyTarget:
+                              prev[agent.id]?.monthlyTarget ??
+                              String(agent.monthlyTargetAmount ?? 150000),
                           },
                         }))
                       }
@@ -1175,10 +1207,37 @@ function SettingsContent({ user }: { user: ClientUser }) {
                           [agent.id]: {
                             leadsAllowed: prev[agent.id]?.leadsAllowed ?? "",
                             dailyTarget: e.target.value,
+                            monthlyTarget:
+                              prev[agent.id]?.monthlyTarget ??
+                              String(agent.monthlyTargetAmount ?? 150000),
                           },
                         }))
                       }
                       className="w-20 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-medium text-slate-500">
+                      Monthly Target ₹:
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="500"
+                      value={agentEdits[agent.id]?.monthlyTarget ?? "150000"}
+                      onChange={(e) =>
+                        setAgentEdits((prev) => ({
+                          ...prev,
+                          [agent.id]: {
+                            leadsAllowed: prev[agent.id]?.leadsAllowed ?? "",
+                            dailyTarget:
+                              prev[agent.id]?.dailyTarget ??
+                              String(agent.dailyTargetAmount ?? 5000),
+                            monthlyTarget: e.target.value,
+                          },
+                        }))
+                      }
+                      className="w-24 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-500"
                     />
                   </div>
                   <button

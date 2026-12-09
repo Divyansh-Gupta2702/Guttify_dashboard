@@ -12,6 +12,7 @@ const patchAgentSchema = z.object({
   approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
   leadsAllowed: z.number().int().min(0).max(100_000).nullable().optional(),
   dailyTargetAmount: z.number().min(0).max(10_000_000).optional(),
+  monthlyTargetAmount: z.number().min(0).max(100_000_000).optional(),
   password: z
     .string()
     .min(6, "Password must be at least 6 characters.")
@@ -91,6 +92,9 @@ export async function PATCH(
   if (parsed.data.dailyTargetAmount !== undefined) {
     nextData.dailyTargetAmount = parsed.data.dailyTargetAmount;
   }
+  if (parsed.data.monthlyTargetAmount !== undefined) {
+    nextData.monthlyTargetAmount = parsed.data.monthlyTargetAmount;
+  }
 
   if (parsed.data.password) {
     nextData.passwordHash = await hashPassword(parsed.data.password);
@@ -140,6 +144,7 @@ export async function PATCH(
         lastSeenAt: Date | null;
         leadsAllowed: number | null;
         dailyTargetAmount: number;
+        monthlyTargetAmount: number;
         passwordResetRequestedAt: Date | null;
         createdAt: Date;
       }>(
@@ -148,7 +153,7 @@ export async function PATCH(
          WHERE "id" = $${params.length}
          RETURNING "id", "name", "email", "registeredIp", "lastLoginIp", "approvalStatus",
                    "role", "isActive", "pausedByManager", "lastSeenAt", "leadsAllowed",
-                   "dailyTargetAmount", "passwordResetRequestedAt", "createdAt"`,
+                   "dailyTargetAmount", "monthlyTargetAmount", "passwordResetRequestedAt", "createdAt"`,
         params
       );
       const updated = updatedRes.rows[0];
