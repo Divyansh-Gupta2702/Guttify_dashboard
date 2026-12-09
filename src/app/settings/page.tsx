@@ -69,6 +69,20 @@ function SettingsContent({ user }: { user: ClientUser }) {
   const [showPass, setShowPass] = useState(false);
 
   const [agents, setAgents] = useState<AgentRow[]>([]);
+  const [staffUsers, setStaffUsers] = useState<
+    Array<{
+      id: string;
+      name: string;
+      email: string | null;
+      role: string;
+      isActive: boolean;
+      createdAt: string;
+    }>
+  >([]);
+  const [staffName, setStaffName] = useState("");
+  const [staffEmail, setStaffEmail] = useState("");
+  const [staffPassword, setStaffPassword] = useState("");
+  const [staffRole] = useState<"TEAM_LEAD">("TEAM_LEAD");
   const [toast, setToast] = useState<{
     type: "success" | "error";
     text: string;
@@ -102,12 +116,17 @@ function SettingsContent({ user }: { user: ClientUser }) {
   const [srPickup, setSrPickup] = useState("110030");
 
   const loadAll = useCallback(async () => {
-    const [gRes, aRes, ipRes, srRes] = await Promise.all([
+    const [gRes, aRes, uRes, ipRes, srRes] = await Promise.all([
       fetch("/api/gmail/status"),
       fetch("/api/agents"),
+      fetch("/api/users"),
       fetch("/api/auth/my-ip"),
       fetch("/api/shiprocket/config"),
     ]);
+    if (uRes.ok) {
+      const uJson = await uRes.json();
+      setStaffUsers(uJson.users ?? []);
+    }
     if (srRes.ok) {
       const srJson = await srRes.json();
       setSrConnected(Boolean(srJson.connected));
@@ -305,6 +324,48 @@ function SettingsContent({ user }: { user: ClientUser }) {
   async function handleDisconnect() {
     await fetch("/api/gmail/status", { method: "DELETE" });
     setToast({ type: "success", text: "Gmail disconnected." });
+    await loadAll();
+  }
+
+  async function handleCreateStaff(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: staffName,
+        email: staffEmail,
+        password: staffPassword,
+        role: staffRole,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setToast({ type: "error", text: json.error || "Failed to create account" });
+      return;
+    }
+    setStaffName("");
+    setStaffEmail("");
+    setStaffPassword("");
+    setToast({ type: "success", text: json.message || "Staff account created." });
+    await loadAll();
+  }
+
+  async function handleToggleStaffActive(staffId: string, currentActive: boolean) {
+    const res = await fetch(`/api/users/${staffId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isActive: !currentActive }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setToast({ type: "error", text: json.error || "Failed to update account" });
+      return;
+    }
+    setToast({
+      type: "success",
+      text: `Account ${!currentActive ? "activated" : "deactivated"}.`,
+    });
     await loadAll();
   }
 
@@ -984,6 +1045,100 @@ function SettingsContent({ user }: { user: ClientUser }) {
           </div>
         </div>
       )}
+
+      {/* Team Leads & Dispatch Managers */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <form
+          onSubmit={handleCreateStaff}
+          className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <div className="flex items-center gap-2">
+            <UserPlus className="h-4 w-4 text-indigo-600" />
+            <h2 className="text-base font-bold text-slate-900">
+              Add Team Lead (TL)
+            </h2>
+          </div>
+          <input
+            type="text"
+            required
+            value={staffName}
+            onChange={(e) => setStaffName(e.target.value)}
+            placeholder="Full Name"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+          />
+          <input
+            type="email"
+            required
+            value={staffEmail}
+            onChange={(e) => setStaffEmail(e.target.value)}
+            placeholder="Email address (for sign-in)"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+          />
+          <input
+            type="password"
+            required
+            minLength={6}
+            value={staffPassword}
+            onChange={(e) => setStaffPassword(e.target.value)}
+            placeholder="Password (min 6 chars)"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+          />
+          <button
+            type="submit"
+            className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+          >
+            Create Account
+          </button>
+        </form>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
+          <h2 className="mb-3 text-base font-bold text-slate-900">
+            Team Leads ({staffUsers.length})
+          </h2>
+          {staffUsers.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No Team Lead accounts created yet.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {staffUsers.map((su) => (
+                <div
+                  key={su.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-slate-900">
+                        {su.name}
+                      </span>
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                        Team Lead
+                      </span>
+                      {!su.isActive && (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500">
+                          Inactive
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500">{su.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleStaffActive(su.id, su.isActive)}
+                    className={`rounded-lg border px-3 py-1 text-xs font-semibold ${
+                      su.isActive
+                        ? "border-slate-200 text-slate-700 hover:bg-slate-50"
+                        : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    }`}
+                  >
+                    {su.isActive ? "Deactivate" : "Activate"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Calling Agent Roster */}
       <div className="grid gap-6 lg:grid-cols-3">

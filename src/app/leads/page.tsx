@@ -142,7 +142,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
   }, [loadLeads]);
 
   useEffect(() => {
-    if (user.role === "ADMIN") {
+    if (user.role === "ADMIN" || user.role === "TEAM_LEAD") {
       fetch("/api/agents").then(async (res) => {
         if (res.ok) {
           const json = await res.json();
@@ -599,7 +599,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
                 </div>
 
                 {/* Manager Reassignment */}
-                {user.role === "ADMIN" && (
+                {(user.role === "ADMIN" || user.role === "TEAM_LEAD") && (
                   <div>
                     <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                       <UserPlus className="h-3.5 w-3.5" /> Assigned Calling Agent

@@ -157,7 +157,7 @@ export function AppShell({
     {
       href: "/orders",
       label:
-        user.role === "ADMIN" || user.role === "DISPATCH_MANAGER"
+        user.role === "ADMIN" || user.role === "TEAM_LEAD"
           ? "Order Dispatch"
           : "My Orders",
       icon: PackageCheck,
@@ -241,9 +241,7 @@ export function AppShell({
                   ? "Admin"
                   : user.role === "TEAM_LEAD"
                     ? "Team Lead"
-                    : user.role === "DISPATCH_MANAGER"
-                      ? "Dispatch Manager"
-                      : "Calling Agent"}
+                    : "Calling Agent"}
               </div>
             </div>
           </div>

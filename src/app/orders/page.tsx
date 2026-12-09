@@ -457,7 +457,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 </button>
               )}
 
-              {(user.role === "ADMIN" || user.role === "DISPATCH_MANAGER") && (
+              {(user.role === "ADMIN" || user.role === "TEAM_LEAD") && (
                 <>
                   {order.status === "PENDING_CONFIRMATION" && (
                     <button
