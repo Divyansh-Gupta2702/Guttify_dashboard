@@ -445,7 +445,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
                     </div>
                   </td>
                   <td className="px-4 py-3.5 text-xs text-slate-600 whitespace-nowrap">
-                    {new Date(lead.receivedAt).toLocaleDateString()}
+                    {new Date(lead.receivedAt).toLocaleDateString("en-GB")}
                   </td>
                   <td className="px-4 py-3.5 text-xs font-medium text-slate-700">
                     {lead.assignedAgent?.name ?? (
