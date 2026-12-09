@@ -19,6 +19,7 @@ export default function LoginPage() {
   const [resetTab, setResetTab] = useState<"AGENT" | "MANAGER">("AGENT");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
 
   // Password recovery state
   const [agentResetPassword, setAgentResetPassword] = useState("");
@@ -41,6 +42,11 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupName, setSetupName] = useState("");
+  const [setupEmail, setSetupEmail] = useState("");
+  const [setupPassword, setSetupPassword] = useState("");
 
   async function refreshMyIp() {
     try {
@@ -58,8 +64,45 @@ export default function LoginPage() {
   }
 
   useEffect(() => {
+    let active = true;
+    Promise.all([
+      fetch("/api/auth/me").then(async (res) =>
+        res.ok ? res.json().catch(() => null) : null
+      ),
+      fetch("/api/auth/setup").then(async (res) =>
+        res.ok ? res.json().catch(() => null) : null
+      ),
+    ])
+      .then(([meJson, setupJson]) => {
+        if (!active) return;
+        if (meJson?.user) {
+          router.replace(meJson.user.role === "AGENT" ? "/leads" : "/");
+          return;
+        }
+        if (setupJson?.needsSetup) {
+          setNeedsSetup(true);
+        }
+        setCheckingSession(false);
+      })
+      .catch(() => {
+        if (active) setCheckingSession(false);
+      });
+
     refreshMyIp();
-  }, []);
+    try {
+      const saved = window.localStorage.getItem("meta_leads_remember_identifier");
+      if (saved) {
+        setIdentifier(saved);
+        setRememberMe(true);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   async function submitLogin(targetIdentifier: string, targetPassword: string) {
     setError(null);
@@ -72,6 +115,7 @@ export default function LoginPage() {
         body: JSON.stringify({
           identifier: targetIdentifier,
           password: targetPassword,
+          rememberMe,
         }),
       });
       const data = await res.json();
@@ -79,6 +123,18 @@ export default function LoginPage() {
         setError(data.error || "Sign in failed");
         setLoading(false);
         return;
+      }
+      try {
+        if (rememberMe) {
+          window.localStorage.setItem(
+            "meta_leads_remember_identifier",
+            targetIdentifier.trim()
+          );
+        } else {
+          window.localStorage.removeItem("meta_leads_remember_identifier");
+        }
+      } catch {
+        // Ignore storage access errors
       }
       router.replace(data.user.role === "AGENT" ? "/leads" : "/");
     } catch {
@@ -208,6 +264,118 @@ export default function LoginPage() {
     }
   }
 
+  async function handleSetup(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: setupName,
+          email: setupEmail,
+          password: setupPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Failed to create Manager account.");
+      } else {
+        router.replace("/");
+      }
+    } catch {
+      setError("Network error during initial setup.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (checkingSession) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-4">
+        <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white px-6 py-4 shadow-xl">
+          <div className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
+          <span className="text-sm font-medium text-slate-600">
+            Checking session...
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  if (needsSetup) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-4 py-10">
+        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-white p-8 shadow-2xl">
+          <div className="mb-6 text-center">
+            <h1 className="text-2xl font-bold text-slate-900">
+              First-Time Manager Setup
+            </h1>
+            <p className="mt-1.5 text-sm text-slate-500">
+              Create the initial Manager account for Guttify Dashboard.
+            </p>
+          </div>
+          {error && (
+            <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
+              {error}
+            </div>
+          )}
+          <form onSubmit={handleSetup} className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Full Name
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                value={setupName}
+                onChange={(e) => setSetupName(e.target.value)}
+                placeholder="e.g. Guttify Manager"
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Manager Email
+              </label>
+              <input
+                type="email"
+                required
+                value={setupEmail}
+                onChange={(e) => setSetupEmail(e.target.value)}
+                placeholder="manager@guttify.com"
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Password (min 8 chars)
+              </label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={setupPassword}
+                onChange={(e) => setSetupPassword(e.target.value)}
+                placeholder="Choose a strong password"
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {loading ? "Creating account..." : "Create Manager Account"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col justify-center bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-4 py-12">
       <div className="mx-auto w-full max-w-md rounded-2xl border border-white/10 bg-white p-8 shadow-2xl">
@@ -216,7 +384,7 @@ export default function LoginPage() {
             <Mail className="h-6 w-6" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">MetaLeads CRM</h1>
+            <h1 className="text-xl font-bold text-slate-900">Guttify Dashboard</h1>
             <p className="text-xs text-slate-500">
               Gmail Lead Scraper &amp; Order Dispatch Service
             </p>
@@ -352,6 +520,16 @@ export default function LoginPage() {
                 />
               </div>
             </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span>Remember me (stay signed in for 30 days)</span>
+            </label>
 
             <button
               type="submit"

@@ -17,6 +17,9 @@ declare module "nodemailer" {
       user: string;
       pass: string;
     };
+    connectionTimeout?: number;
+    greetingTimeout?: number;
+    socketTimeout?: number;
   }): Transporter;
 
   const nodemailer: {

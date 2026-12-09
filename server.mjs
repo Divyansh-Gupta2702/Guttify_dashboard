@@ -10,8 +10,47 @@ const dev =
 const port = parseInt(process.env.PORT || "3000", 10);
 const hostname = process.env.HOSTNAME || "0.0.0.0";
 
+const KNOWN_WEAK_SECRETS = new Set([
+  "change-this-to-a-long-random-secret",
+  "dev-meta-leads-crm-secret-change-in-production-32chars",
+  "replace-with-a-long-random-secret",
+]);
+
+if (!dev) {
+  const secret = (process.env.AUTH_SECRET || "").trim();
+  if (secret.length < 32 || KNOWN_WEAK_SECRETS.has(secret)) {
+    console.error(
+      "FATAL: AUTH_SECRET must be set to a unique random string of at least 32 characters in production."
+    );
+    process.exit(1);
+  }
+}
+
 if (!process.env.INTERNAL_CRON_SECRET) {
   process.env.INTERNAL_CRON_SECRET = crypto.randomBytes(24).toString("hex");
+}
+
+function normalizeRemoteIp(raw) {
+  if (!raw) return "127.0.0.1";
+  if (raw === "::1" || raw === "0:0:0:0:0:0:0:1") return "127.0.0.1";
+  return raw.startsWith("::ffff:") ? raw.slice(7) : raw;
+}
+
+function isTrustedProxyIp(ip) {
+  if (ip === "127.0.0.1" || ip.startsWith("127.")) return true;
+  const configured = (process.env.TRUSTED_PROXY_IPS || "")
+    .split(",")
+    .map((s) => normalizeRemoteIp(s.trim()))
+    .filter(Boolean);
+  if (configured.includes(ip)) return true;
+
+  if (fs.existsSync("/.dockerenv")) {
+    const parts = ip.split(".").map(Number);
+    if (parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function getPrivateLanIps() {
@@ -78,31 +117,70 @@ const handle = app.getRequestHandler();
 
 app.prepare().then(() => {
   const server = http.createServer((req, res) => {
-    const remote = req.socket?.remoteAddress || "";
-    const normalized = remote.startsWith("::ffff:") ? remote.slice(7) : remote;
-    if (normalized) {
-      req.headers["x-socket-ip"] = normalized;
-      if (!req.headers["x-forwarded-for"]) {
-        req.headers["x-real-ip"] = normalized;
-      }
+    const normalized = normalizeRemoteIp(req.socket?.remoteAddress || "");
+    req.headers["x-socket-ip"] = normalized;
+
+    // Strip client-supplied forwarding headers unless connected through a trusted proxy
+    if (!isTrustedProxyIp(normalized)) {
+      delete req.headers["x-forwarded-for"];
+      delete req.headers["x-forwarded-host"];
+      delete req.headers["x-forwarded-proto"];
+      req.headers["x-real-ip"] = normalized;
+    } else if (!req.headers["x-forwarded-for"] && !req.headers["x-real-ip"]) {
+      req.headers["x-real-ip"] = normalized;
     }
+
     handle(req, res);
   });
 
+  server.requestTimeout = 60_000;
+  server.headersTimeout = 30_000;
+
+  let syncRunning = false;
+  let syncTimer = null;
+
   server.listen(port, hostname, () => {
-    console.log(`> MetaLeads CRM ready on http://localhost:${port}`);
+    console.log(`> MetaLeads CRM ready on http://${hostname}:${port}`);
     for (const ip of getPrivateLanIps()) {
       console.log(`> Private LAN URL for Agents: http://${ip}:${port}/login`);
     }
 
-    // Background Gmail auto-sync check every 60 seconds
-    setInterval(() => {
+    // Background Gmail auto-sync check every 60 seconds (non-overlapping)
+    syncTimer = setInterval(() => {
+      if (syncRunning) return;
+      syncRunning = true;
       fetch(`http://127.0.0.1:${port}/api/gmail/auto-sync`, {
         method: "POST",
         headers: {
           "x-internal-cron-secret": process.env.INTERNAL_CRON_SECRET || "",
         },
-      }).catch(() => {});
+        signal: AbortSignal.timeout(55_000),
+      })
+        .catch(() => {})
+        .finally(() => {
+          syncRunning = false;
+        });
     }, 60_000);
+    syncTimer.unref?.();
   });
+
+  const shutdown = async (signal) => {
+    console.log(`> Received ${signal}, shutting down Guttify Dashboard...`);
+    if (syncTimer) {
+      clearInterval(syncTimer);
+      syncTimer = null;
+    }
+    server.close(async () => {
+      try {
+        await globalThis.pgPool?.end?.();
+      } catch {
+        // Ignore pool shutdown errors
+      }
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref?.();
+  };
+
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 });

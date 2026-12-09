@@ -42,16 +42,40 @@ function parseIpList(raw: string | null): string[] {
   return out;
 }
 
+export function isTrustedProxyIp(ip: string): boolean {
+  if (isLoopbackIp(ip)) return true;
+  const configured = (process.env.TRUSTED_PROXY_IPS || "")
+    .split(",")
+    .map((s) => normalizeIp(s.trim()))
+    .filter(Boolean);
+  if (configured.includes(ip)) return true;
+
+  if (isRunningInDockerContainer()) {
+    const parts = ip.split(".").map(Number);
+    if (parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Extracts all candidate IPs from headers and prefers private RFC 1918 LAN IPs
- * (192.168.x.x, 10.x.x.x, 172.16-31.x.x) over public IPs, falling back to loopback.
+ * Extracts the client IP from incoming request headers.
+ * Only trusts `x-forwarded-for` / `x-real-ip` when `x-socket-ip` is absent
+ * (unit tests) or comes from a trusted reverse proxy (e.g. Nginx/Caddy on 127.0.0.1).
  */
 export function getClientIpFromRequest(request: Request): string {
+  const socket = parseIpList(request.headers.get("x-socket-ip"));
+  const socketIp = socket[0];
+
+  if (socketIp && !isTrustedProxyIp(socketIp)) {
+    return socketIp;
+  }
+
   const forwarded = [
     ...parseIpList(request.headers.get("x-forwarded-for")),
     ...parseIpList(request.headers.get("x-real-ip")),
   ];
-  const socket = parseIpList(request.headers.get("x-socket-ip"));
 
   const forwardedLan = forwarded.find((ip) => isPrivateLanIp(ip));
   if (forwardedLan) return forwardedLan;
@@ -69,6 +93,42 @@ export function getClientIpFromRequest(request: Request): string {
   if (loopback) return loopback;
 
   return candidates[0] ?? "127.0.0.1";
+}
+
+export function isHttpsRequest(request: Request): boolean {
+  if (request.url.startsWith("https://")) return true;
+  const socketIp = normalizeIp(request.headers.get("x-socket-ip"));
+  if (!request.headers.get("x-socket-ip") || isTrustedProxyIp(socketIp)) {
+    return request.headers.get("x-forwarded-proto") === "https";
+  }
+  return false;
+}
+
+export function getPublicOriginFromRequest(request: Request): string {
+  const configuredOrigin = process.env.APP_URL?.trim();
+  if (configuredOrigin) {
+    return configuredOrigin.replace(/\/+$/, "");
+  }
+
+  const rawSocket = request.headers.get("x-socket-ip");
+  const trusted = !rawSocket || isTrustedProxyIp(normalizeIp(rawSocket));
+  const proto =
+    trusted && request.headers.get("x-forwarded-proto") === "https"
+      ? "https"
+      : request.url.startsWith("https://")
+      ? "https"
+      : "http";
+
+  const forwardedHost = trusted
+    ? request.headers.get("x-forwarded-host")?.split(",")[0]?.trim()
+    : null;
+  const host = forwardedHost || request.headers.get("host")?.split(",")[0]?.trim();
+
+  if (host && /^[a-zA-Z0-9._:-]+$/.test(host)) {
+    return `${proto}://${host}`;
+  }
+
+  return new URL(request.url).origin;
 }
 
 export function isRunningInDockerContainer(): boolean {

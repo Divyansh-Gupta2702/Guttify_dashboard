@@ -1,19 +1,39 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword } from "@/lib/auth";
+import { parseJsonBody } from "@/lib/http";
 import { getClientIpFromRequest, isPrivateOrLoopbackIp } from "@/lib/ip";
-import { prisma } from "@/lib/prisma";
+import { query, queryOne } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const agentResetSchema = z.object({
   newPassword: z
     .string()
-    .min(6, "New password must be at least 6 characters."),
+    .min(6, "New password must be at least 6 characters.")
+    .max(128, "New password must be at most 128 characters."),
 });
 
 export async function POST(request: Request) {
   try {
-    const json = await request.json();
-    const parsed = agentResetSchema.safeParse(json);
+    const clientIp = getClientIpFromRequest(request);
+    const limit = checkRateLimit(
+      `agent-reset:ip:${clientIp}`,
+      5,
+      15 * 60 * 1000
+    );
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many password reset requests. Try again in ${limit.retryAfterSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
+
+    const body = await parseJsonBody(request);
+    if (body.errorResponse) return body.errorResponse;
+
+    const parsed = agentResetSchema.safeParse(body.data);
     if (!parsed.success) {
       return NextResponse.json(
         {
@@ -25,7 +45,6 @@ export async function POST(request: Request) {
       );
     }
 
-    const clientIp = getClientIpFromRequest(request);
     if (!isPrivateOrLoopbackIp(clientIp)) {
       return NextResponse.json(
         {
@@ -35,15 +54,15 @@ export async function POST(request: Request) {
       );
     }
 
-    const agent = await prisma.user.findUnique({
-      where: { registeredIp: clientIp },
-      select: {
-        id: true,
-        name: true,
-        role: true,
-        approvalStatus: true,
-      },
-    });
+    const agent = await queryOne<{
+      id: string;
+      name: string;
+      role: string;
+      approvalStatus: string;
+    }>(
+      `SELECT "id", "name", "role", "approvalStatus" FROM "User" WHERE "registeredIp" = $1`,
+      [clientIp]
+    );
 
     if (!agent || agent.role !== "AGENT") {
       return NextResponse.json(
@@ -57,8 +76,7 @@ export async function POST(request: Request) {
     if (agent.approvalStatus === "PENDING") {
       return NextResponse.json(
         {
-          error:
-            "Your account is still pending initial Manager approval.",
+          error: "Your account is still pending initial Manager approval.",
         },
         { status: 403 }
       );
@@ -72,13 +90,12 @@ export async function POST(request: Request) {
     }
 
     const pendingPasswordHash = await hashPassword(parsed.data.newPassword);
-    await prisma.user.update({
-      where: { id: agent.id },
-      data: {
-        pendingPasswordHash,
-        passwordResetRequestedAt: new Date(),
-      },
-    });
+    await query(
+      `UPDATE "User"
+       SET "pendingPasswordHash" = $1, "passwordResetRequestedAt" = NOW(), "updatedAt" = NOW()
+       WHERE "id" = $2`,
+      [pendingPasswordHash, agent.id]
+    );
 
     return NextResponse.json({
       message: `Password reset request submitted for ${agent.name} (${clientIp}). Ask your Manager to approve it in Settings.`,

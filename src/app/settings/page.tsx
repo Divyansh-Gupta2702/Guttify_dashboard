@@ -48,6 +48,8 @@ interface AgentRow {
   lastLoginIp: string | null;
   approvalStatus: "PENDING" | "APPROVED" | "REJECTED";
   isActive: boolean;
+  pausedByManager?: boolean;
+  isOnline?: boolean;
   leadsAllowed: number | null;
   dailyTargetAmount: number;
   hasPendingPasswordReset?: boolean;
@@ -108,7 +110,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
       const srJson = await srRes.json();
       setSrConnected(Boolean(srJson.connected));
       setSrSource(srJson.source ?? null);
-      if (srJson.email && !srEmail) setSrEmail(srJson.email);
+      if (srJson.email) setSrEmail((prev) => prev || srJson.email);
       if (srJson.pickupPostcode) setSrPickup(srJson.pickupPostcode);
     }
     if (ipRes.ok) {
@@ -122,8 +124,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
       setSearchQuery(gJson.searchQuery);
       setAutoSyncEnabled(gJson.autoSyncEnabled ?? true);
       setAutoSyncInterval(gJson.autoSyncIntervalMinutes ?? 2);
-      if (gJson.emailAddress && !imapEmail) {
-        setImapEmail(gJson.emailAddress);
+      if (gJson.emailAddress) {
+        setImapEmail((prev) => prev || gJson.emailAddress || "");
       }
     }
     if (aRes.ok) {
@@ -139,12 +141,20 @@ function SettingsContent({ user }: { user: ClientUser }) {
       }
       setAgentEdits(draft);
     }
-  }, [imapEmail, srEmail]);
+  }, []);
 
   useEffect(() => {
-    if (user.role === "MANAGER") {
-      loadAll();
-    }
+    if (user.role !== "MANAGER") return;
+    loadAll();
+    const timer = window.setInterval(async () => {
+      const res = await fetch("/api/agents").catch(() => null);
+      if (!res?.ok) return;
+      const aJson = await res.json().catch(() => null);
+      if (aJson?.agents) {
+        setAgents(aJson.agents as AgentRow[]);
+      }
+    }, 15_000);
+    return () => window.clearInterval(timer);
   }, [user.role, loadAll]);
 
   if (user.role !== "MANAGER") {
@@ -220,6 +230,12 @@ function SettingsContent({ user }: { user: ClientUser }) {
         text: "Gmail search query and auto-sync schedule updated.",
       });
       await loadAll();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      setToast({
+        type: "error",
+        text: json.error || "Failed to update Gmail settings.",
+      });
     }
   }
 
@@ -359,24 +375,52 @@ function SettingsContent({ user }: { user: ClientUser }) {
             : `Updated limits & daily target for ${agent.name}.`,
       });
       await loadAll();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      setToast({
+        type: "error",
+        text: json.error || `Failed to update limits for ${agent.name}.`,
+      });
     }
   }
 
   async function handleToggleAgent(agent: AgentRow) {
+    const nextIsActive = agent.pausedByManager ? true : false;
     const res = await fetch(`/api/agents/${agent.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isActive: !agent.isActive }),
+      body: JSON.stringify({ isActive: nextIsActive }),
     });
     if (res.ok) {
       const json = await res.json();
-      if (json.assignedUnassignedCount > 0) {
+      if (!nextIsActive) {
         setToast({
           type: "success",
-          text: `Activated ${agent.name} and assigned ${json.assignedUnassignedCount} unassigned lead(s).`,
+          text: `Paused ${agent.name}. Only a Manager can allow them back into the leads pool.`,
+        });
+      } else if (json.assignedUnassignedCount > 0) {
+        setToast({
+          type: "success",
+          text: `Allowed ${agent.name} in the leads pool and assigned ${json.assignedUnassignedCount} unassigned lead(s).`,
+        });
+      } else if (json.agent?.isActive) {
+        setToast({
+          type: "success",
+          text: `Allowed ${agent.name} in the leads pool (currently online & active).`,
+        });
+      } else {
+        setToast({
+          type: "success",
+          text: `Allowed ${agent.name} in the leads pool. They will become active automatically when they come online.`,
         });
       }
       await loadAll();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      setToast({
+        type: "error",
+        text: json.error || `Failed to update ${agent.name}.`,
+      });
     }
   }
 
@@ -401,6 +445,12 @@ function SettingsContent({ user }: { user: ClientUser }) {
             : `Declined registration for ${agent.name}.`,
       });
       await loadAll();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      setToast({
+        type: "error",
+        text: json.error || `Failed to update approval for ${agent.name}.`,
+      });
     }
   }
 
@@ -1046,6 +1096,27 @@ function SettingsContent({ user }: { user: ClientUser }) {
                     <span className="text-sm font-semibold text-slate-900">
                       {agent.name}
                     </span>
+                    {agent.approvalStatus === "APPROVED" && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          agent.isOnline
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            agent.isOnline ? "bg-emerald-500" : "bg-slate-400"
+                          }`}
+                        />
+                        {agent.isOnline ? "Online" : "Offline"}
+                      </span>
+                    )}
+                    {agent.pausedByManager && agent.approvalStatus === "APPROVED" && (
+                      <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                        Paused by Manager
+                      </span>
+                    )}
                     {agent.approvalStatus === "REJECTED" && (
                       <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
                         Declined
@@ -1161,13 +1232,24 @@ function SettingsContent({ user }: { user: ClientUser }) {
                   {agent.approvalStatus === "APPROVED" ? (
                     <button
                       onClick={() => handleToggleAgent(agent)}
+                      title={
+                        agent.pausedByManager
+                          ? "Allow this agent back into the auto-online leads pool"
+                          : "Pause this agent (blocks auto-activation until a Manager allows them)"
+                      }
                       className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                        agent.isActive
+                        agent.pausedByManager
+                          ? "bg-amber-50 text-amber-800 hover:bg-amber-100"
+                          : agent.isActive
                           ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                       }`}
                     >
-                      {agent.isActive ? "Active in Pool" : "Paused"}
+                      {agent.pausedByManager
+                        ? "Allow in Pool"
+                        : agent.isActive
+                        ? "Active in Pool (Pause)"
+                        : "Offline (Pause)"}
                     </button>
                   ) : (
                     <button

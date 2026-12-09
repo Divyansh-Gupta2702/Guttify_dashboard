@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   MapPin,
@@ -118,6 +118,7 @@ export function PlaceOrderForm({
       : null;
   });
   const [formError, setFormError] = useState<string | null>(null);
+  const pinReqSeqRef = useRef(0);
 
   useEffect(() => {
     fetch("/api/products")
@@ -132,8 +133,13 @@ export function PlaceOrderForm({
 
   async function handleRefreshCatalog() {
     setSyncingCatalog(true);
+    setFormError(null);
     try {
-      await fetch("/api/products/sync", { method: "POST" });
+      const syncRes = await fetch("/api/products/sync", { method: "POST" });
+      if (!syncRes.ok) {
+        const errJson = await syncRes.json().catch(() => ({}));
+        setFormError(errJson.error || "Could not refresh product catalog.");
+      }
       const res = await fetch("/api/products");
       if (res.ok) {
         const json = await res.json();
@@ -197,6 +203,7 @@ export function PlaceOrderForm({
 
   async function verifyPincode(pin: string) {
     const clean = pin.trim();
+    const seq = ++pinReqSeqRef.current;
     if (!/^[1-9][0-9]{5}$/.test(clean)) {
       setPinStatus({
         checking: false,
@@ -213,6 +220,7 @@ export function PlaceOrderForm({
         `/api/shiprocket/validate-pincode?pincode=${encodeURIComponent(clean)}`
       );
       const data = await res.json();
+      if (seq !== pinReqSeqRef.current) return;
       setPinStatus({
         checking: false,
         valid: Boolean(data.valid),
@@ -228,6 +236,7 @@ export function PlaceOrderForm({
         }
       }
     } catch {
+      if (seq !== pinReqSeqRef.current) return;
       setPinStatus({
         checking: false,
         valid: false,
@@ -264,6 +273,11 @@ export function PlaceOrderForm({
     const cleanPin = shippingPincode.trim();
     if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
       setFormError("Please enter a valid 6-digit delivery pincode.");
+      return;
+    }
+
+    if (pinStatus.checking) {
+      setFormError("Please wait for delivery pincode verification to finish.");
       return;
     }
 
@@ -529,6 +543,7 @@ export function PlaceOrderForm({
                 if (digits.length === 6) {
                   verifyPincode(digits);
                 } else {
+                  pinReqSeqRef.current += 1;
                   setPinStatus({ checking: false });
                 }
               }}

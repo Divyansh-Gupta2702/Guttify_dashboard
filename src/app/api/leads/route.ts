@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { assignLeadRoundRobin } from "@/lib/distribution";
-import { prisma } from "@/lib/prisma";
+import { parseJsonBody } from "@/lib/http";
+import { generateId, query, queryOne, withTransaction } from "@/lib/db";
 
 export async function GET(request: Request) {
   const auth = await requireSession();
@@ -13,88 +14,131 @@ export async function GET(request: Request) {
   const search = searchParams.get("search")?.trim();
   const agentIdParam = searchParams.get("agentId");
   const hasOrderParam = searchParams.get("hasOrder");
-  const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
+  const page = Math.min(1000, Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1));
   const pageSize = Math.min(
     200,
     Math.max(1, parseInt(searchParams.get("pageSize") || "50", 10) || 50)
   );
 
-  const where: Record<string, unknown> = {};
+  const conditions: string[] = [];
+  const params: unknown[] = [];
 
   if (auth.user.role === "AGENT") {
-    where.assignedAgentId = auth.user.userId;
+    params.push(auth.user.userId);
+    conditions.push(`l."assignedAgentId" = $${params.length}`);
   } else if (agentIdParam === "UNASSIGNED") {
-    where.assignedAgentId = null;
+    conditions.push(`l."assignedAgentId" IS NULL`);
   } else if (agentIdParam) {
-    where.assignedAgentId = agentIdParam;
+    params.push(agentIdParam);
+    conditions.push(`l."assignedAgentId" = $${params.length}`);
   }
 
   if (status && status !== "ALL") {
-    where.status = status;
+    params.push(status);
+    conditions.push(`l."status" = $${params.length}`);
   }
 
   if (hasOrderParam === "false") {
-    where.order = { is: null };
+    conditions.push(`o."id" IS NULL`);
   }
 
   if (search) {
-    where.OR = [
-      { name: { contains: search } },
-      { phone: { contains: search } },
-      { email: { contains: search } },
-      { campaignName: { contains: search } },
-      { city: { contains: search } },
-    ];
+    params.push(`%${search}%`);
+    const p = `$${params.length}`;
+    conditions.push(
+      `(l."name" ILIKE ${p} OR l."phone" ILIKE ${p} OR l."email" ILIKE ${p} OR l."campaignName" ILIKE ${p} OR l."city" ILIKE ${p})`
+    );
   }
 
-  const [leads, total] = await Promise.all([
-    prisma.lead.findMany({
-      where,
-      orderBy: { receivedAt: "desc" },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-      include: {
-        assignedAgent: {
-          select: { id: true, name: true, email: true },
-        },
-        order: {
-          select: {
-            id: true,
-            status: true,
-            productName: true,
-            quantity: true,
-            totalAmount: true,
-            trackingNumber: true,
-          },
-        },
-        _count: {
-          select: { callLogs: true },
-        },
-      },
-    }),
-    prisma.lead.count({ where }),
+  const whereSql =
+    conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const offset = (page - 1) * pageSize;
+
+  const [leadsRes, countRow] = await Promise.all([
+    query(
+      `SELECT l.*,
+              u."id" AS "agent_id", u."name" AS "agent_name", u."email" AS "agent_email",
+              o."id" AS "order_id", o."status" AS "order_status", o."productName" AS "order_productName",
+              o."quantity" AS "order_quantity", o."totalAmount" AS "order_totalAmount", o."trackingNumber" AS "order_trackingNumber",
+              COALESCE(clc."cnt", 0)::int AS "callLogsCount"
+       FROM "Lead" l
+       LEFT JOIN "User" u ON u."id" = l."assignedAgentId"
+       LEFT JOIN "Order" o ON o."leadId" = l."id"
+       LEFT JOIN (
+         SELECT "leadId", COUNT(*)::int AS "cnt"
+         FROM "CallLog"
+         GROUP BY "leadId"
+       ) clc ON clc."leadId" = l."id"
+       ${whereSql}
+       ORDER BY l."receivedAt" DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, pageSize, offset]
+    ),
+    queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS "count"
+       FROM "Lead" l
+       LEFT JOIN "Order" o ON o."leadId" = l."id"
+       ${whereSql}`,
+      params
+    ),
   ]);
+
+  const leads = leadsRes.rows.map((row) => {
+    const {
+      agent_id,
+      agent_name,
+      agent_email,
+      order_id,
+      order_status,
+      order_productName,
+      order_quantity,
+      order_totalAmount,
+      order_trackingNumber,
+      callLogsCount,
+      ...leadFields
+    } = row as Record<string, unknown>;
+    return {
+      ...leadFields,
+      assignedAgent: agent_id
+        ? { id: agent_id, name: agent_name, email: agent_email }
+        : null,
+      order: order_id
+        ? {
+            id: order_id,
+            status: order_status,
+            productName: order_productName,
+            quantity: order_quantity,
+            totalAmount: order_totalAmount,
+            trackingNumber: order_trackingNumber,
+          }
+        : null,
+      _count: { callLogs: callLogsCount ?? 0 },
+    };
+  });
+  const total = countRow?.count ?? 0;
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return NextResponse.json({ leads, total, page, pageSize, totalPages });
 }
 
 const createLeadSchema = z.object({
-  name: z.string().min(1),
-  phone: z.string().min(3),
-  email: z.string().email().optional().or(z.literal("")),
-  campaignName: z.string().optional(),
-  formName: z.string().optional(),
-  city: z.string().optional(),
-  notes: z.string().optional(),
+  name: z.string().trim().min(1).max(120),
+  phone: z.string().trim().min(3).max(32),
+  email: z.string().trim().email().max(254).optional().or(z.literal("")),
+  campaignName: z.string().trim().max(200).optional(),
+  formName: z.string().trim().max(200).optional(),
+  city: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(1000).optional(),
 });
 
 export async function POST(request: Request) {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const json = await request.json();
-  const parsed = createLeadSchema.safeParse(json);
+  const body = await parseJsonBody(request);
+  if (body.errorResponse) return body.errorResponse;
+
+  const parsed = createLeadSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Lead name and phone are required." },
@@ -102,29 +146,43 @@ export async function POST(request: Request) {
     );
   }
 
-  const created = await prisma.$transaction(async (tx) => {
-    const lead = await tx.lead.create({
-      data: {
-        source: "MANUAL",
-        name: parsed.data.name.trim(),
-        phone: parsed.data.phone.trim(),
-        email: parsed.data.email ? parsed.data.email.trim() : null,
-        campaignName: parsed.data.campaignName?.trim() || null,
-        formName: parsed.data.formName?.trim() || null,
-        city: parsed.data.city?.trim() || null,
-        notes: parsed.data.notes?.trim() || null,
-        status: "NEW",
-      },
-    });
+  const created = await withTransaction(async (tx) => {
+    const leadId = generateId();
+    await tx.query(
+      `INSERT INTO "Lead" (
+         "id", "source", "name", "phone", "email", "campaignName",
+         "formName", "city", "notes", "status", "receivedAt", "createdAt", "updatedAt"
+       ) VALUES ($1, 'MANUAL', $2, $3, $4, $5, $6, $7, $8, 'NEW', NOW(), NOW(), NOW())`,
+      [
+        leadId,
+        parsed.data.name.trim(),
+        parsed.data.phone.trim(),
+        parsed.data.email ? parsed.data.email.trim() : null,
+        parsed.data.campaignName?.trim() || null,
+        parsed.data.formName?.trim() || null,
+        parsed.data.city?.trim() || null,
+        parsed.data.notes?.trim() || null,
+      ]
+    );
 
-    await assignLeadRoundRobin(tx, lead.id);
+    await assignLeadRoundRobin(tx, leadId);
 
-    return tx.lead.findUnique({
-      where: { id: lead.id },
-      include: {
-        assignedAgent: { select: { id: true, name: true, email: true } },
-      },
-    });
+    const rowRes = await tx.query(
+      `SELECT l.*, u."id" AS "agent_id", u."name" AS "agent_name", u."email" AS "agent_email"
+       FROM "Lead" l
+       LEFT JOIN "User" u ON u."id" = l."assignedAgentId"
+       WHERE l."id" = $1`,
+      [leadId]
+    );
+    const row = rowRes.rows[0] as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const { agent_id, agent_name, agent_email, ...leadFields } = row;
+    return {
+      ...leadFields,
+      assignedAgent: agent_id
+        ? { id: agent_id, name: agent_name, email: agent_email }
+        : null,
+    };
   });
 
   return NextResponse.json({ lead: created }, { status: 201 });

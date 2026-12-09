@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { query, queryOne } from "@/lib/db";
 
 export async function GET(request: Request) {
   const auth = await requireSession();
@@ -8,44 +8,91 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const status = searchParams.get("status");
-  const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
+  const shipmentStatus = searchParams.get("shipmentStatus");
+  const page = Math.min(1000, Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1));
   const pageSize = Math.min(
     200,
     Math.max(1, parseInt(searchParams.get("pageSize") || "50", 10) || 50)
   );
 
-  const where: Record<string, unknown> = {};
+  const conditions: string[] = [];
+  const params: unknown[] = [];
   if (auth.user.role === "AGENT") {
-    where.agentId = auth.user.userId;
+    params.push(auth.user.userId);
+    conditions.push(`o."agentId" = $${params.length}`);
   }
   if (status && status !== "ALL") {
-    where.status = status;
+    params.push(status);
+    conditions.push(`o."status" = $${params.length}`);
   }
+  if (shipmentStatus && shipmentStatus !== "ALL") {
+    params.push(shipmentStatus);
+    conditions.push(`o."shipmentStatus" = $${params.length}`);
+  }
+  const whereSql =
+    conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const offset = (page - 1) * pageSize;
 
-  const [orders, total] = await Promise.all([
-    prisma.order.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-      include: {
-        lead: {
-          select: {
-            id: true,
-            name: true,
-            phone: true,
-            email: true,
-            city: true,
-            campaignName: true,
-          },
-        },
-        agent: { select: { id: true, name: true, email: true } },
-        manager: { select: { id: true, name: true } },
-        items: true,
-      },
-    }),
-    prisma.order.count({ where }),
+  const [ordersRes, countRow] = await Promise.all([
+    query(
+      `SELECT o.*,
+              l."id" AS "lead_id", l."name" AS "lead_name", l."phone" AS "lead_phone",
+              l."email" AS "lead_email", l."city" AS "lead_city", l."campaignName" AS "lead_campaignName",
+              a."id" AS "agent_id", a."name" AS "agent_name", a."email" AS "agent_email",
+              m."id" AS "manager_id", m."name" AS "manager_name",
+              COALESCE(
+                (SELECT json_agg(oi.*) FROM "OrderItem" oi WHERE oi."orderId" = o."id"),
+                '[]'::json
+              ) AS "items"
+       FROM "Order" o
+       LEFT JOIN "Lead" l ON l."id" = o."leadId"
+       LEFT JOIN "User" a ON a."id" = o."agentId"
+       LEFT JOIN "User" m ON m."id" = o."managerId"
+       ${whereSql}
+       ORDER BY o."createdAt" DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, pageSize, offset]
+    ),
+    queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS "count" FROM "Order" o ${whereSql}`,
+      params
+    ),
   ]);
+
+  const orders = ordersRes.rows.map((row) => {
+    const {
+      lead_id,
+      lead_name,
+      lead_phone,
+      lead_email,
+      lead_city,
+      lead_campaignName,
+      agent_id,
+      agent_name,
+      agent_email,
+      manager_id,
+      manager_name,
+      ...orderFields
+    } = row as Record<string, unknown>;
+    return {
+      ...orderFields,
+      lead: lead_id
+        ? {
+            id: lead_id,
+            name: lead_name,
+            phone: lead_phone,
+            email: lead_email,
+            city: lead_city,
+            campaignName: lead_campaignName,
+          }
+        : null,
+      agent: agent_id
+        ? { id: agent_id, name: agent_name, email: agent_email }
+        : null,
+      manager: manager_id ? { id: manager_id, name: manager_name } : null,
+    };
+  });
+  const total = countRow?.count ?? 0;
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return NextResponse.json({ orders, total, page, pageSize, totalPages });

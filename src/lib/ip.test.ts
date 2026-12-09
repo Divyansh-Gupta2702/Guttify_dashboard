@@ -24,27 +24,39 @@ describe("IP helpers", () => {
     expect(isPrivateOrLoopbackIp("127.0.0.1")).toBe(true);
   });
 
-  it("prefers private LAN IP over public or loopback headers", () => {
-    const r1 = new Request("http://localhost:3000", {
+  it("rejects spoofed forwarding headers from untrusted sockets and honors trusted proxies", () => {
+    // Untrusted direct client trying to spoof x-forwarded-for -> socket IP wins
+    const spoofed = new Request("http://localhost:3000", {
       headers: {
-        "x-forwarded-for": "203.0.113.99",
+        "x-forwarded-for": "192.168.1.50",
+        "x-socket-ip": "::ffff:203.0.113.99",
+      },
+    });
+    expect(getClientIpFromRequest(spoofed)).toBe("203.0.113.99");
+
+    // Untrusted LAN peer trying to spoof another LAN IP -> socket IP wins
+    const spoofedLan = new Request("http://localhost:3000", {
+      headers: {
+        "x-forwarded-for": "192.168.1.50",
         "x-socket-ip": "::ffff:192.168.1.77",
       },
     });
-    expect(getClientIpFromRequest(r1)).toBe("192.168.1.77");
+    expect(getClientIpFromRequest(spoofedLan)).toBe("192.168.1.77");
 
+    // Unit-style request without x-socket-ip still reads x-real-ip
     const r2 = new Request("http://localhost:3000", {
       headers: { "x-real-ip": "::ffff:10.10.0.88" },
     });
     expect(getClientIpFromRequest(r2)).toBe("10.10.0.88");
 
-    const r3 = new Request("http://localhost:3000", {
+    // Local reverse proxy (Nginx/Caddy on 127.0.0.1) is trusted
+    const viaProxy = new Request("http://localhost:3000", {
       headers: {
         "x-forwarded-for": "192.168.1.42",
-        "x-socket-ip": "::ffff:172.18.0.1",
+        "x-socket-ip": "::ffff:127.0.0.1",
       },
     });
-    expect(getClientIpFromRequest(r3)).toBe("192.168.1.42");
+    expect(getClientIpFromRequest(viaProxy)).toBe("192.168.1.42");
   });
 
   it("extracts private LAN IP from Host header", () => {

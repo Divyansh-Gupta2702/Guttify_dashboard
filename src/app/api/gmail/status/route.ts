@@ -3,17 +3,35 @@ import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { DEFAULT_GMAIL_SEARCH_QUERY } from "@/lib/constants";
 import { isGoogleOAuthConfigured, resolveGmailConnection } from "@/lib/gmail";
-import { prisma } from "@/lib/prisma";
+import { parseJsonBody } from "@/lib/http";
+import { query, queryOne } from "@/lib/db";
 
 export async function GET() {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const [resolved, row, syncLogs] = await Promise.all([
+  const [resolved, row, syncLogsRes] = await Promise.all([
     resolveGmailConnection(),
-    prisma.gmailConnection.findUnique({ where: { id: 1 } }),
-    prisma.syncLog.findMany({ orderBy: { createdAt: "desc" }, take: 10 }),
+    queryOne<{
+      searchQuery: string;
+      autoSyncEnabled: boolean;
+      autoSyncIntervalMinutes: number;
+      lastSyncedAt: Date | null;
+    }>(
+      `SELECT "searchQuery", "autoSyncEnabled", "autoSyncIntervalMinutes", "lastSyncedAt"
+       FROM "GmailConnection" WHERE "id" = 1`
+    ),
+    query<{
+      id: string;
+      triggeredBy: string;
+      messagesScanned: number;
+      leadsCreated: number;
+      duplicatesSkipped: number;
+      errors: string | null;
+      createdAt: Date;
+    }>(`SELECT * FROM "SyncLog" ORDER BY "createdAt" DESC LIMIT 10`),
   ]);
+  const syncLogs = syncLogsRes.rows;
 
   const defaultQuery =
     process.env.GMAIL_DEFAULT_QUERY?.trim() || DEFAULT_GMAIL_SEARCH_QUERY;
@@ -47,8 +65,10 @@ export async function PATCH(request: Request) {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const json = await request.json();
-  const parsed = updateSettingsSchema.safeParse(json);
+  const body = await parseJsonBody(request);
+  if (body.errorResponse) return body.errorResponse;
+
+  const parsed = updateSettingsSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Invalid Gmail settings payload." },
@@ -56,33 +76,41 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const updateData: Record<string, unknown> = {};
-  if (parsed.data.searchQuery !== undefined) {
-    updateData.searchQuery = parsed.data.searchQuery.trim();
-    updateData.lastImapUid = null;
-  }
-  if (parsed.data.autoSyncEnabled !== undefined) {
-    updateData.autoSyncEnabled = parsed.data.autoSyncEnabled;
-  }
-  if (parsed.data.autoSyncIntervalMinutes !== undefined) {
-    updateData.autoSyncIntervalMinutes = parsed.data.autoSyncIntervalMinutes;
-  }
+  const searchQueryVal = parsed.data.searchQuery?.trim() ?? null;
+  const resetImapCursor = parsed.data.searchQuery !== undefined;
+  const autoSyncEnabledVal = parsed.data.autoSyncEnabled ?? null;
+  const intervalVal = parsed.data.autoSyncIntervalMinutes ?? null;
 
-  const updated = await prisma.gmailConnection.upsert({
-    where: { id: 1 },
-    update: updateData,
-    create: {
-      id: 1,
-      searchQuery: parsed.data.searchQuery?.trim() ?? DEFAULT_GMAIL_SEARCH_QUERY,
-      autoSyncEnabled: parsed.data.autoSyncEnabled ?? true,
-      autoSyncIntervalMinutes: parsed.data.autoSyncIntervalMinutes ?? 2,
-    },
-  });
+  const updated = await queryOne<{
+    searchQuery: string;
+    autoSyncEnabled: boolean;
+    autoSyncIntervalMinutes: number;
+  }>(
+    `INSERT INTO "GmailConnection" ("id", "searchQuery", "autoSyncEnabled", "autoSyncIntervalMinutes", "updatedAt")
+     VALUES (1, $1, $2, $3, NOW())
+     ON CONFLICT ("id") DO UPDATE
+     SET "searchQuery" = COALESCE($4, "GmailConnection"."searchQuery"),
+         "lastImapUid" = CASE WHEN $5::boolean THEN NULL ELSE "GmailConnection"."lastImapUid" END,
+         "imapUidValidity" = CASE WHEN $5::boolean THEN NULL ELSE "GmailConnection"."imapUidValidity" END,
+         "autoSyncEnabled" = COALESCE($6, "GmailConnection"."autoSyncEnabled"),
+         "autoSyncIntervalMinutes" = COALESCE($7, "GmailConnection"."autoSyncIntervalMinutes"),
+         "updatedAt" = NOW()
+     RETURNING "searchQuery", "autoSyncEnabled", "autoSyncIntervalMinutes"`,
+    [
+      searchQueryVal ?? DEFAULT_GMAIL_SEARCH_QUERY,
+      autoSyncEnabledVal ?? true,
+      intervalVal ?? 2,
+      searchQueryVal,
+      resetImapCursor,
+      autoSyncEnabledVal,
+      intervalVal,
+    ]
+  );
 
   return NextResponse.json({
-    searchQuery: updated.searchQuery,
-    autoSyncEnabled: updated.autoSyncEnabled,
-    autoSyncIntervalMinutes: updated.autoSyncIntervalMinutes,
+    searchQuery: updated?.searchQuery,
+    autoSyncEnabled: updated?.autoSyncEnabled,
+    autoSyncIntervalMinutes: updated?.autoSyncIntervalMinutes,
   });
 }
 
@@ -90,18 +118,19 @@ export async function DELETE() {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  await prisma.gmailConnection.upsert({
-    where: { id: 1 },
-    update: {
-      emailAddress: null,
-      imapPassword: null,
-      accessToken: null,
-      refreshToken: null,
-      expiryDate: null,
-      lastImapUid: null,
-    },
-    create: { id: 1 },
-  });
+  await query(
+    `INSERT INTO "GmailConnection" ("id", "updatedAt")
+     VALUES (1, NOW())
+     ON CONFLICT ("id") DO UPDATE
+     SET "emailAddress" = NULL,
+         "imapPassword" = NULL,
+         "accessToken" = NULL,
+         "refreshToken" = NULL,
+         "expiryDate" = NULL,
+         "lastImapUid" = NULL,
+         "imapUidValidity" = NULL,
+         "updatedAt" = NOW()`
+  );
 
   return NextResponse.json({ ok: true });
 }

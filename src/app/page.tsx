@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Inbox,
   PackageCheck,
+  PhoneOff,
   RefreshCw,
   TrendingUp,
   UserCheck,
@@ -138,7 +139,7 @@ function DashboardContent({ user }: { user: ClientUser }) {
       )}
 
       {/* Primary KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
@@ -170,6 +171,23 @@ function DashboardContent({ user }: { user: ClientUser }) {
           </div>
           <div className="mt-1 text-xs text-slate-500">
             {summary?.unassignedLeads ?? 0} unassigned in queue
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+              Wrong Number
+            </span>
+            <div className="rounded-lg bg-orange-50 p-2 text-orange-600">
+              <PhoneOff className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="mt-3 text-3xl font-bold text-slate-900">
+            {loading ? "—" : summary?.wrongNumberLeads ?? 0}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Excluded from distributed &amp; conversion rate
           </div>
         </div>
 
@@ -215,6 +233,54 @@ function DashboardContent({ user }: { user: ClientUser }) {
         </div>
       </div>
 
+      {/* Logistics Summary Cards */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            In Transit
+          </div>
+          <div className="mt-2 text-2xl font-bold text-sky-700">
+            {loading ? "—" : summary?.shipmentsInTransit ?? 0}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            ₹{(summary?.inTransitRevenue ?? 0).toLocaleString("en-IN")} out for delivery
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Delivered
+          </div>
+          <div className="mt-2 text-2xl font-bold text-emerald-700">
+            {loading ? "—" : summary?.shipmentsDelivered ?? 0}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            ₹{(summary?.deliveredRevenue ?? 0).toLocaleString("en-IN")} realized
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            RTO
+          </div>
+          <div className="mt-2 text-2xl font-bold text-rose-700">
+            {loading ? "—" : `${summary?.shipmentsRto ?? 0} (${summary?.rtoRate ?? 0}%)`}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            ₹{(summary?.rtoRevenue ?? 0).toLocaleString("en-IN")} returned
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Stuck &gt; 5 Days
+          </div>
+          <div className="mt-2 text-2xl font-bold text-amber-700">
+            {loading ? "—" : summary?.stuckInTransitCount ?? 0}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            In-transit shipments needing follow-up
+          </div>
+        </div>
+      </div>
+
       {/* Per-Agent Conversion Rate Table */}
       <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="flex flex-col gap-2 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
@@ -243,6 +309,7 @@ function DashboardContent({ user }: { user: ClientUser }) {
                 <th className="px-4 py-3 text-right">Contacted</th>
                 <th className="px-4 py-3 text-right">Submitted</th>
                 <th className="px-4 py-3 text-right">Dispatched</th>
+                <th className="px-4 py-3 text-right">Delivered / RTO</th>
                 <th className="px-4 py-3">In-Transit Today / Target</th>
                 <th className="px-5 py-3">Conversion Rate</th>
               </tr>
@@ -259,10 +326,16 @@ function DashboardContent({ user }: { user: ClientUser }) {
                         className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                           agent.isActive
                             ? "bg-emerald-50 text-emerald-700"
+                            : agent.pausedByManager
+                            ? "bg-rose-50 text-rose-700"
                             : "bg-slate-100 text-slate-500"
                         }`}
                       >
-                        {agent.isActive ? "Active" : "Paused"}
+                        {agent.isActive
+                          ? "Online • Active"
+                          : agent.pausedByManager
+                          ? "Paused by Manager"
+                          : "Offline • Paused"}
                       </span>
                     </div>
                     <div className="text-xs text-slate-500">{agent.email}</div>
@@ -343,12 +416,20 @@ function DashboardContent({ user }: { user: ClientUser }) {
                       </span>
                     </div>
                   </td>
+                  <td className="px-4 py-3.5 text-right text-xs font-semibold">
+                    <span className="text-emerald-700">{agent.ordersDelivered}</span>
+                    {" / "}
+                    <span className="text-rose-700">{agent.ordersRto}</span>
+                    <div className="text-[10px] font-normal text-slate-500">
+                      {agent.deliveryRate}% del.
+                    </div>
+                  </td>
                 </tr>
               ))}
               {(!data || data.agentMetrics.length === 0) && (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-5 py-8 text-center text-sm text-slate-500"
                   >
                     No agents found yet.

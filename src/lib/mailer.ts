@@ -1,6 +1,7 @@
 import nodemailer from "nodemailer";
+import { decryptSecret } from "./crypto";
 import { getEnvGmailImapConfig } from "./gmail";
-import { prisma } from "./prisma";
+import { queryOne } from "./db";
 
 export interface SmtpConfig {
   host: string;
@@ -47,18 +48,23 @@ export async function resolveSmtpConfig(): Promise<SmtpConfig | null> {
     };
   }
 
-  const dbConn = await prisma.gmailConnection.findUnique({ where: { id: 1 } });
+  const dbConn = await queryOne<{
+    authMethod: string;
+    emailAddress: string | null;
+    imapPassword: string | null;
+  }>(`SELECT "authMethod", "emailAddress", "imapPassword" FROM "GmailConnection" WHERE "id" = 1`);
+  const decryptedDbPass = decryptSecret(dbConn?.imapPassword);
   if (
     dbConn?.authMethod === "IMAP" &&
     dbConn.emailAddress &&
-    dbConn.imapPassword
+    decryptedDbPass
   ) {
     return {
       host: "smtp.gmail.com",
       port: 465,
       secure: true,
       user: dbConn.emailAddress,
-      pass: dbConn.imapPassword,
+      pass: decryptedDbPass,
       from: dbConn.emailAddress,
     };
   }
@@ -87,12 +93,15 @@ export async function sendManagerPasswordResetOtpEmail(params: {
       user: smtp.user,
       pass: smtp.pass,
     },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
   });
 
   const text = [
     `Hello ${params.managerName},`,
     "",
-    `Your MetaLeads CRM password reset code is: ${params.otp}`,
+    `Your Guttify Dashboard password reset code is: ${params.otp}`,
     "",
     `This code expires in ${params.expiresMinutes} minutes. If you did not request this reset, you can safely ignore this email.`,
   ].join("\n");
@@ -107,7 +116,7 @@ function escapeHtml(text: string): string {
 
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; color: #0f172a;">
-      <h2 style="margin-bottom: 8px;">MetaLeads CRM Password Reset</h2>
+      <h2 style="margin-bottom: 8px;">Guttify Dashboard Password Reset</h2>
       <p>Hello ${escapeHtml(params.managerName)},</p>
       <p>Use the verification code below to reset your Manager password:</p>
       <div style="margin: 18px 0; padding: 14px 18px; background: #eef2ff; border-radius: 8px; font-size: 26px; font-weight: bold; letter-spacing: 6px; text-align: center; color: #3730a3;">
@@ -118,9 +127,9 @@ function escapeHtml(text: string): string {
   `;
 
   await transporter.sendMail({
-    from: `"MetaLeads CRM" <${smtp.from}>`,
+    from: `"Guttify Dashboard" <${smtp.from}>`,
     to: params.toEmail,
-    subject: "MetaLeads CRM — Password Reset Verification Code",
+    subject: "Guttify Dashboard — Password Reset Verification Code",
     text,
     html,
   });

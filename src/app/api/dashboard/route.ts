@@ -21,5 +21,17 @@ export async function GET(request: Request) {
   }
 
   const analytics = await getDashboardAnalytics({ from });
+
+  if (auth.user.role !== "MANAGER") {
+    return NextResponse.json({
+      ...analytics,
+      agentMetrics: analytics.agentMetrics.map((m) => ({
+        ...m,
+        email: m.agentId === auth.user.userId ? m.email : "Agent",
+      })),
+      recentSyncLogs: [],
+    });
+  }
+
   return NextResponse.json(analytics);
 }

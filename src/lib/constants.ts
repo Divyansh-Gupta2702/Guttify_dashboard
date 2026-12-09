@@ -27,6 +27,10 @@ export const ORDER_STATUSES = [
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
+export const SHIPMENT_STATUSES = ["IN_TRANSIT", "DELIVERED", "RTO"] as const;
+
+export type ShipmentStatus = (typeof SHIPMENT_STATUSES)[number];
+
 export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
   NEW: "New (Unassigned)",
   ASSIGNED: "Assigned to Agent",

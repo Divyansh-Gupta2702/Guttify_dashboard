@@ -1,14 +1,22 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { parseJsonBody } from "@/lib/http";
+import { query, queryOne } from "@/lib/db";
 import { connectShiprocket } from "@/lib/shiprocket";
 
 export async function GET() {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const cfg = await prisma.shiprocketConfig.findUnique({ where: { id: 1 } });
+  const cfg = await queryOne<{
+    email: string | null;
+    password: string | null;
+    pickupPostcode: string;
+    tokenFetchedAt: Date | null;
+  }>(
+    `SELECT "email", "password", "pickupPostcode", "tokenFetchedAt" FROM "ShiprocketConfig" WHERE "id" = 1`
+  );
   const envEmail = process.env.SHIPROCKET_EMAIL?.trim() || "";
   const envPassword = process.env.SHIPROCKET_PASSWORD || "";
   const envPickup = process.env.SHIPROCKET_PICKUP_POSTCODE?.trim() || "";
@@ -39,8 +47,10 @@ export async function POST(request: Request) {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const json = await request.json();
-  const parsed = connectSchema.safeParse(json);
+  const body = await parseJsonBody(request);
+  if (body.errorResponse) return body.errorResponse;
+
+  const parsed = connectSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
       {
@@ -70,16 +80,12 @@ export async function DELETE() {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  await prisma.shiprocketConfig.upsert({
-    where: { id: 1 },
-    update: {
-      email: null,
-      password: null,
-      token: null,
-      tokenFetchedAt: null,
-    },
-    create: { id: 1 },
-  });
+  await query(
+    `INSERT INTO "ShiprocketConfig" ("id", "updatedAt")
+     VALUES (1, NOW())
+     ON CONFLICT ("id") DO UPDATE
+     SET "email" = NULL, "password" = NULL, "token" = NULL, "tokenFetchedAt" = NULL, "updatedAt" = NOW()`
+  );
 
   return NextResponse.json({ ok: true });
 }

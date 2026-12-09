@@ -1,21 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockPrisma, mockSendMail, mockCreateTransport } = vi.hoisted(() => {
+const { mockQueryOne, mockSendMail, mockCreateTransport } = vi.hoisted(() => {
   const sendMail = vi.fn();
   const createTransport = vi.fn(() => ({ sendMail }));
   return {
-    mockPrisma: {
-      gmailConnection: {
-        findUnique: vi.fn(),
-      },
-    },
+    mockQueryOne: vi.fn(),
     mockSendMail: sendMail,
     mockCreateTransport: createTransport,
   };
 });
 
-vi.mock("./prisma", () => ({
-  prisma: mockPrisma,
+vi.mock("./db", () => ({
+  queryOne: mockQueryOne,
 }));
 
 vi.mock("nodemailer", () => ({
@@ -40,7 +36,7 @@ describe("SMTP mailer helper", () => {
     delete process.env.GMAIL_EMAIL;
     delete process.env.GMAIL_IMAP_APP_PASSWORD;
     delete process.env.GMAIL_IMAP_PASSWORD;
-    mockPrisma.gmailConnection.findUnique.mockResolvedValue(null);
+    mockQueryOne.mockResolvedValue(null);
   });
 
   it("returns null when no SMTP or Gmail IMAP credentials exist", async () => {
@@ -77,16 +73,21 @@ describe("SMTP mailer helper", () => {
       expiresMinutes: 15,
     });
 
-    expect(mockCreateTransport).toHaveBeenCalledWith({
-      host: "smtp.example.com",
-      port: 587,
-      secure: false,
-      auth: { user: "noreply@guttify.com", pass: "secret-pass" },
-    });
+    expect(mockCreateTransport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: "smtp.example.com",
+        port: 587,
+        secure: false,
+        auth: { user: "noreply@guttify.com", pass: "secret-pass" },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+      })
+    );
     expect(mockSendMail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: "tech@guttify.com",
-        from: '"MetaLeads CRM" <support@guttify.com>',
+        from: '"Guttify Dashboard" <support@guttify.com>',
       })
     );
   });

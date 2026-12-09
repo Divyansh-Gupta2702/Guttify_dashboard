@@ -37,6 +37,32 @@ export function LeadStatusBadge({ status }: { status: string }) {
   );
 }
 
+const SHIPMENT_BADGE_COLORS: Record<string, string> = {
+  IN_TRANSIT: "bg-sky-50 text-sky-700 border-sky-200",
+  DELIVERED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  RTO: "bg-rose-50 text-rose-700 border-rose-200",
+};
+
+const SHIPMENT_LABELS: Record<string, string> = {
+  IN_TRANSIT: "In Transit",
+  DELIVERED: "Delivered",
+  RTO: "RTO",
+};
+
+export function ShipmentStatusBadge({ status }: { status: string | null | undefined }) {
+  if (!status) return null;
+  const color =
+    SHIPMENT_BADGE_COLORS[status] ?? "bg-slate-100 text-slate-700 border-slate-200";
+  const label = SHIPMENT_LABELS[status] ?? status;
+  return (
+    <span
+      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${color}`}
+    >
+      {label}
+    </span>
+  );
+}
+
 export function OrderStatusBadge({ status }: { status: string }) {
   const color =
     ORDER_BADGE_COLORS[status] ?? "bg-slate-100 text-slate-700 border-slate-200";

@@ -1,6 +1,10 @@
-import { prisma } from "./prisma";
+import { decryptSecret, encryptSecret } from "./crypto";
+import { query, queryOne } from "./db";
 
 const SHIPROCKET_BASE = "https://apiv2.shiprocket.in/v1/external";
+const SHIPROCKET_TIMEOUT_MS = 10_000;
+
+let tokenRefreshInFlight: Promise<string> | null = null;
 
 export function isValidIndianPincodeFormat(pincode: string): boolean {
   return /^[1-9][0-9]{5}$/.test(pincode.trim());
@@ -25,6 +29,7 @@ async function authenticateShiprocket(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: email.trim(), password }),
     cache: "no-store",
+    signal: AbortSignal.timeout(SHIPROCKET_TIMEOUT_MS),
   });
 
   const data = (await res.json().catch(() => ({}))) as {
@@ -52,25 +57,21 @@ export async function connectShiprocket(params: {
   }
 
   const token = await authenticateShiprocket(params.email, params.password);
+  const encryptedPassword = encryptSecret(params.password);
+  const encryptedToken = encryptSecret(token);
 
-  await prisma.shiprocketConfig.upsert({
-    where: { id: 1 },
-    update: {
-      email: params.email.trim(),
-      password: params.password,
-      pickupPostcode: cleanPickup,
-      token,
-      tokenFetchedAt: new Date(),
-    },
-    create: {
-      id: 1,
-      email: params.email.trim(),
-      password: params.password,
-      pickupPostcode: cleanPickup,
-      token,
-      tokenFetchedAt: new Date(),
-    },
-  });
+  await query(
+    `INSERT INTO "ShiprocketConfig" ("id", "email", "password", "pickupPostcode", "token", "tokenFetchedAt", "updatedAt")
+     VALUES (1, $1, $2, $3, $4, NOW(), NOW())
+     ON CONFLICT ("id") DO UPDATE
+     SET "email" = EXCLUDED."email",
+         "password" = EXCLUDED."password",
+         "pickupPostcode" = EXCLUDED."pickupPostcode",
+         "token" = EXCLUDED."token",
+         "tokenFetchedAt" = NOW(),
+         "updatedAt" = NOW()`,
+    [params.email.trim(), encryptedPassword, cleanPickup, encryptedToken]
+  );
 
   return {
     email: params.email.trim(),
@@ -85,11 +86,20 @@ async function resolveShiprocketCredentials(): Promise<{
   token: string | null;
   tokenFetchedAt: Date | null;
 } | null> {
-  const row = await prisma.shiprocketConfig.findUnique({ where: { id: 1 } });
+  const row = await queryOne<{
+    id: number;
+    email: string | null;
+    password: string | null;
+    pickupPostcode: string;
+    token: string | null;
+    tokenFetchedAt: Date | null;
+  }>(`SELECT "id", "email", "password", "pickupPostcode", "token", "tokenFetchedAt" FROM "ShiprocketConfig" WHERE "id" = 1`);
 
   const envEmail = process.env.SHIPROCKET_EMAIL?.trim() || "";
   const envPassword = process.env.SHIPROCKET_PASSWORD || "";
   const envPickup = process.env.SHIPROCKET_PICKUP_POSTCODE?.trim() || "";
+
+  const decryptedToken = decryptSecret(row?.token);
 
   if (envEmail && envPassword) {
     const tokenMatchesEnv = row?.email?.trim() === envEmail;
@@ -97,13 +107,13 @@ async function resolveShiprocketCredentials(): Promise<{
       email: envEmail,
       password: envPassword,
       pickupPostcode: envPickup || row?.pickupPostcode?.trim() || "110030",
-      token: tokenMatchesEnv ? row?.token ?? null : null,
+      token: tokenMatchesEnv ? decryptedToken : null,
       tokenFetchedAt: tokenMatchesEnv ? row?.tokenFetchedAt ?? null : null,
     };
   }
 
   const email = row?.email?.trim() || "";
-  const password = row?.password || "";
+  const password = decryptSecret(row?.password) || "";
   const pickupPostcode = row?.pickupPostcode?.trim() || envPickup || "110030";
 
   if (!email || !password) {
@@ -114,7 +124,7 @@ async function resolveShiprocketCredentials(): Promise<{
     email,
     password,
     pickupPostcode,
-    token: row?.token ?? null,
+    token: decryptedToken,
     tokenFetchedAt: row?.tokenFetchedAt ?? null,
   };
 }
@@ -134,25 +144,32 @@ async function getValidToken(
     return creds.token;
   }
 
-  const token = await authenticateShiprocket(creds.email, creds.password);
-  await prisma.shiprocketConfig.upsert({
-    where: { id: 1 },
-    update: {
-      email: creds.email,
-      pickupPostcode: creds.pickupPostcode,
-      token,
-      tokenFetchedAt: new Date(),
-    },
-    create: {
-      id: 1,
-      email: creds.email,
-      password: creds.password,
-      pickupPostcode: creds.pickupPostcode,
-      token,
-      tokenFetchedAt: new Date(),
-    },
-  });
-  return token;
+  if (tokenRefreshInFlight) {
+    return tokenRefreshInFlight;
+  }
+
+  tokenRefreshInFlight = (async () => {
+    try {
+      const token = await authenticateShiprocket(creds.email, creds.password);
+      const encryptedToken = encryptSecret(token);
+      await query(
+        `INSERT INTO "ShiprocketConfig" ("id", "email", "password", "pickupPostcode", "token", "tokenFetchedAt", "updatedAt")
+         VALUES (1, $1, $2, $3, $4, NOW(), NOW())
+         ON CONFLICT ("id") DO UPDATE
+         SET "email" = EXCLUDED."email",
+             "pickupPostcode" = EXCLUDED."pickupPostcode",
+             "token" = EXCLUDED."token",
+             "tokenFetchedAt" = NOW(),
+             "updatedAt" = NOW()`,
+        [creds.email, encryptSecret(creds.password), creds.pickupPostcode, encryptedToken]
+      );
+      return token;
+    } finally {
+      tokenRefreshInFlight = null;
+    }
+  })();
+
+  return tokenRefreshInFlight;
 }
 
 /**
@@ -186,9 +203,17 @@ export async function validatePincodeWithShiprocket(
 
   // Check 30-day SQLite pincode cache before calling Shiprocket API
   const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
-  const cachedRow = await prisma.pincodeCache.findUnique({
-    where: { pincode },
-  });
+  const cachedRow = await queryOne<{
+    pincode: string;
+    valid: boolean;
+    city: string | null;
+    state: string | null;
+    message: string;
+    checkedAt: Date;
+  }>(
+    `SELECT "pincode", "valid", "city", "state", "message", "checkedAt" FROM "PincodeCache" WHERE "pincode" = $1`,
+    [pincode]
+  );
   if (
     cachedRow &&
     Date.now() - cachedRow.checkedAt.getTime() < thirtyDaysMs
@@ -215,6 +240,7 @@ export async function validatePincodeWithShiprocket(
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
+      signal: AbortSignal.timeout(SHIPROCKET_TIMEOUT_MS),
     });
   };
 
@@ -247,13 +273,13 @@ export async function validatePincodeWithShiprocket(
         ? `Valid pincode (${[city, state].filter(Boolean).join(", ")})`
         : "Valid pincode";
 
-    await prisma.pincodeCache
-      .upsert({
-        where: { pincode },
-        update: { valid: true, city, state, message, checkedAt: new Date() },
-        create: { pincode, valid: true, city, state, message },
-      })
-      .catch(() => {});
+    await query(
+      `INSERT INTO "PincodeCache" ("pincode", "valid", "city", "state", "message", "checkedAt")
+       VALUES ($1, true, $2, $3, $4, NOW())
+       ON CONFLICT ("pincode") DO UPDATE
+       SET "valid" = true, "city" = EXCLUDED."city", "state" = EXCLUDED."state", "message" = EXCLUDED."message", "checkedAt" = NOW()`,
+      [pincode, city, state, message]
+    ).catch(() => {});
 
     return {
       valid: true,
@@ -271,25 +297,13 @@ export async function validatePincodeWithShiprocket(
   // Cache definitive invalid responses (4xx or empty courier list on 200),
   // but do not cache transient 5xx/401 server errors.
   if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429)) {
-    await prisma.pincodeCache
-      .upsert({
-        where: { pincode },
-        update: {
-          valid: false,
-          city: null,
-          state: null,
-          message: invalidMessage,
-          checkedAt: new Date(),
-        },
-        create: {
-          pincode,
-          valid: false,
-          city: null,
-          state: null,
-          message: invalidMessage,
-        },
-      })
-      .catch(() => {});
+    await query(
+      `INSERT INTO "PincodeCache" ("pincode", "valid", "city", "state", "message", "checkedAt")
+       VALUES ($1, false, NULL, NULL, $2, NOW())
+       ON CONFLICT ("pincode") DO UPDATE
+       SET "valid" = false, "city" = NULL, "state" = NULL, "message" = EXCLUDED."message", "checkedAt" = NOW()`,
+      [pincode, invalidMessage]
+    ).catch(() => {});
   }
 
   return {

@@ -151,22 +151,29 @@ function LeadsContent({ user }: { user: ClientUser }) {
   }, [user.role]);
 
   async function openLead(id: string, openOrderInitially = false) {
+    setSelectedLead(null);
     setDrawerLoading(true);
     setDrawerError(null);
     setShowOrderForm(openOrderInitially);
     setEditingOrder(false);
-    const res = await fetch(`/api/leads/${id}`);
-    if (res.ok) {
-      const json = await res.json();
-      setSelectedLead(json.lead);
-      setCallStatus(
-        json.lead.status === "ASSIGNED" || json.lead.status === "NEW"
-          ? "CONTACTED"
-          : json.lead.status
-      );
-      setCallNotes("");
+    try {
+      const res = await fetch(`/api/leads/${id}`);
+      if (res.ok) {
+        const json = await res.json();
+        setSelectedLead(json.lead);
+        setCallStatus(
+          json.lead.status === "ASSIGNED" || json.lead.status === "NEW"
+            ? "CONTACTED"
+            : json.lead.status
+        );
+        setCallNotes("");
+      } else {
+        const json = await res.json().catch(() => ({}));
+        setToast(json.error || "Could not load lead details.");
+      }
+    } finally {
+      setDrawerLoading(false);
     }
-    setDrawerLoading(false);
   }
 
   async function handleUpdateCallStatus(e: React.FormEvent) {
@@ -242,6 +249,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
 
   async function handleReassign(agentId: string) {
     if (!selectedLead) return;
+    setDrawerError(null);
     const res = await fetch(`/api/leads/${selectedLead.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -249,11 +257,13 @@ function LeadsContent({ user }: { user: ClientUser }) {
         assignedAgentId: agentId || null,
       }),
     });
+    const json = await res.json().catch(() => ({}));
     if (res.ok) {
-      const json = await res.json();
       setSelectedLead(json.lead);
       setToast("Lead reassigned.");
       await loadLeads();
+    } else {
+      setDrawerError(json.error || "Failed to reassign lead.");
     }
   }
 
@@ -279,6 +289,9 @@ function LeadsContent({ user }: { user: ClientUser }) {
       setNewCampaign("");
       setToast("Lead created and auto-assigned via Round-Robin.");
       await loadLeads();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      setToast(json.error || "Failed to create lead.");
     }
   }
 
@@ -487,8 +500,14 @@ function LeadsContent({ user }: { user: ClientUser }) {
 
       {/* Lead Call & Order Drawer */}
       {(selectedLead || drawerLoading) && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]">
-          <div className="flex h-full w-full max-w-lg flex-col overflow-y-auto bg-white shadow-2xl">
+        <div
+          onClick={() => setSelectedLead(null)}
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-full w-full max-w-lg flex-col overflow-y-auto bg-white shadow-2xl"
+          >
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">

@@ -21,6 +21,8 @@ export interface ClientUser {
   email: string | null;
   registeredIp?: string | null;
   name: string;
+  isActive?: boolean;
+  pausedByManager?: boolean;
 }
 
 export function AppShell({
@@ -56,6 +58,73 @@ export function AppShell({
     };
   }, [router]);
 
+  useEffect(() => {
+    if (!user || user.role !== "AGENT") return;
+
+    let cancelled = false;
+
+    const sendHeartbeat = async () => {
+      try {
+        const res = await fetch("/api/auth/presence", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "online" }),
+        });
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        setUser((prev) => {
+          if (!prev) return prev;
+          if (
+            prev.isActive === json.isActive &&
+            prev.pausedByManager === json.pausedByManager
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            isActive: Boolean(json.isActive),
+            pausedByManager: Boolean(json.pausedByManager),
+          };
+        });
+      } catch {
+        // Ignore transient network errors; server timeout handles offline state
+      }
+    };
+
+    const sendOfflineBeacon = () => {
+      if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+        navigator.sendBeacon("/api/auth/presence?status=offline");
+      } else {
+        fetch("/api/auth/presence?status=offline", {
+          method: "POST",
+          keepalive: true,
+        }).catch(() => {});
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void sendHeartbeat();
+      }
+    };
+
+    void sendHeartbeat();
+    const interval = window.setInterval(sendHeartbeat, 20_000);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    window.addEventListener("online", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("pagehide", sendOfflineBeacon);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      window.removeEventListener("online", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("pagehide", sendOfflineBeacon);
+    };
+  }, [user?.userId, user?.role]);
+
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.replace("/login");
@@ -67,7 +136,7 @@ export function AppShell({
         <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-6 py-4 shadow-sm">
           <div className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
           <span className="text-sm font-medium text-slate-600">
-            Loading MetaLeads CRM...
+            Loading Guttify Dashboard...
           </span>
         </div>
       </div>
@@ -106,7 +175,7 @@ export function AppShell({
             </div>
             <div>
               <div className="text-sm font-bold tracking-tight text-slate-900">
-                MetaLeads CRM
+                Guttify Dashboard
               </div>
               <div className="text-[11px] font-medium text-slate-500">
                 Gmail Scraper &amp; Dispatch
@@ -172,7 +241,19 @@ export function AppShell({
       </aside>
 
       <main className="flex-1 overflow-x-hidden p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-7xl">{children(user)}</div>
+        <div className="mx-auto max-w-7xl">
+          {user.role === "AGENT" && user.pausedByManager && (
+            <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-900">
+              Your account has been <strong>Paused by a Manager</strong>. Only a Manager can allow you back into the Round-Robin leads pool.
+            </div>
+          )}
+          {user.role === "AGENT" && !user.pausedByManager && user.isActive === false && (
+            <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+              Your account is currently <strong>Paused</strong>. Connecting to the leads pool...
+            </div>
+          )}
+          {children(user)}
+        </div>
       </main>
     </div>
   );

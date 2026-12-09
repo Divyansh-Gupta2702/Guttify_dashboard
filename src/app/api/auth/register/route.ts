@@ -1,18 +1,40 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword } from "@/lib/auth";
+import { parseJsonBody } from "@/lib/http";
 import { getClientIpFromRequest, isPrivateOrLoopbackIp } from "@/lib/ip";
-import { prisma } from "@/lib/prisma";
+import { generateId, queryOne } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const registerSchema = z.object({
-  name: z.string().trim().min(2, "Full name must be at least 2 characters."),
-  password: z.string().min(6, "Password must be at least 6 characters."),
+  name: z
+    .string()
+    .trim()
+    .min(2, "Full name must be at least 2 characters.")
+    .max(100, "Full name must be at most 100 characters."),
+  password: z
+    .string()
+    .min(6, "Password must be at least 6 characters.")
+    .max(128, "Password must be at most 128 characters."),
 });
 
 export async function POST(request: Request) {
   try {
-    const json = await request.json();
-    const parsed = registerSchema.safeParse(json);
+    const clientIp = getClientIpFromRequest(request);
+    const limit = checkRateLimit(`register:ip:${clientIp}`, 5, 15 * 60 * 1000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many registration requests. Try again in ${limit.retryAfterSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
+
+    const body = await parseJsonBody(request);
+    if (body.errorResponse) return body.errorResponse;
+
+    const parsed = registerSchema.safeParse(body.data);
     if (!parsed.success) {
       return NextResponse.json(
         {
@@ -24,8 +46,6 @@ export async function POST(request: Request) {
       );
     }
 
-    const clientIp = getClientIpFromRequest(request);
-
     if (!isPrivateOrLoopbackIp(clientIp)) {
       return NextResponse.json(
         {
@@ -35,10 +55,14 @@ export async function POST(request: Request) {
       );
     }
 
-    const existing = await prisma.user.findUnique({
-      where: { registeredIp: clientIp },
-      select: { id: true, name: true, approvalStatus: true },
-    });
+    const existing = await queryOne<{
+      id: string;
+      name: string;
+      approvalStatus: string;
+    }>(
+      `SELECT "id", "name", "approvalStatus" FROM "User" WHERE "registeredIp" = $1`,
+      [clientIp]
+    );
 
     if (existing) {
       return NextResponse.json(
@@ -54,24 +78,19 @@ export async function POST(request: Request) {
 
     const passwordHash = await hashPassword(parsed.data.password);
 
-    const user = await prisma.user.create({
-      data: {
-        name: parsed.data.name,
-        email: null,
-        registeredIp: clientIp,
-        lastLoginIp: clientIp,
-        passwordHash,
-        role: "AGENT",
-        approvalStatus: "PENDING",
-        isActive: false,
-      },
-      select: {
-        id: true,
-        name: true,
-        registeredIp: true,
-        approvalStatus: true,
-      },
-    });
+    const user = await queryOne<{
+      id: string;
+      name: string;
+      registeredIp: string | null;
+      approvalStatus: string;
+    }>(
+      `INSERT INTO "User" (
+         "id", "name", "email", "registeredIp", "lastLoginIp", "passwordHash",
+         "role", "approvalStatus", "isActive", "createdAt", "updatedAt"
+       ) VALUES ($1, $2, NULL, $3, $3, $4, 'AGENT', 'PENDING', false, NOW(), NOW())
+       RETURNING "id", "name", "registeredIp", "approvalStatus"`,
+      [generateId(), parsed.data.name, clientIp, passwordHash]
+    );
 
     return NextResponse.json(
       {

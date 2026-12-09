@@ -9,12 +9,11 @@
     "proxy": "node host-proxy.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:push": "prisma db push",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx src/db/seed.ts"
   },
   "dependencies": {
-    "@prisma/client": "^6.8.2",
     "@types/mailparser": "^3.9.0",
+    "@types/pg": "^8.23.1",
     "bcryptjs": "^3.0.2",
     "googleapis": "^149.0.0",
     "imapflow": "^2.12.2",
@@ -22,6 +21,8 @@
     "lucide-react": "^0.511.0",
     "mailparser": "^3.15.2",
     "next": "^15.3.3",
+    "nodemailer": "^10.6.3",
+    "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^3.25.23"
@@ -32,7 +33,6 @@
     "@types/node": "^22.15.18",
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.5",
-    "prisma": "^6.8.2",
     "tailwindcss": "^4.1.7",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",

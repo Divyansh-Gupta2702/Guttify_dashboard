@@ -3,7 +3,8 @@ import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { assignLeadRoundRobin } from "@/lib/distribution";
 import { parseMetaLeadEmail } from "@/lib/email-parser";
-import { prisma } from "@/lib/prisma";
+import { parseJsonBody } from "@/lib/http";
+import { generateId, query, queryOne, withTransaction } from "@/lib/db";
 import { buildSimulatedMetaEmail } from "@/lib/simulator";
 
 const simulateSchema = z.discriminatedUnion("mode", [
@@ -13,8 +14,8 @@ const simulateSchema = z.discriminatedUnion("mode", [
   }),
   z.object({
     mode: z.literal("raw"),
-    subject: z.string().optional(),
-    body: z.string().min(5),
+    subject: z.string().max(500).optional(),
+    body: z.string().min(5).max(100_000),
   }),
 ]);
 
@@ -22,8 +23,10 @@ export async function POST(request: Request) {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const json = await request.json();
-  const parsedBody = simulateSchema.safeParse(json);
+  const reqBody = await parseJsonBody(request);
+  if (reqBody.errorResponse) return reqBody.errorResponse;
+
+  const parsedBody = simulateSchema.safeParse(reqBody.data);
   if (!parsedBody.success) {
     return NextResponse.json(
       { error: "Invalid simulation request payload." },
@@ -34,7 +37,10 @@ export async function POST(request: Request) {
   const emailsToIngest: Array<{ subject?: string; body: string }> = [];
 
   if (parsedBody.data.mode === "batch") {
-    const existingCount = await prisma.lead.count();
+    const countRow = await queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS "count" FROM "Lead"`
+    );
+    const existingCount = countRow?.count ?? 0;
     for (let i = 0; i < parsedBody.data.count; i++) {
       emailsToIngest.push(buildSimulatedMetaEmail(existingCount + i));
     }
@@ -45,10 +51,9 @@ export async function POST(request: Request) {
     });
   }
 
-  const connection = await prisma.gmailConnection.findUnique({
-    where: { id: 1 },
-    select: { emailAddress: true },
-  });
+  const connection = await queryOne<{ emailAddress: string | null }>(
+    `SELECT "emailAddress" FROM "GmailConnection" WHERE "id" = 1`
+  );
   const ignoreEmails = connection?.emailAddress ? [connection.emailAddress] : [];
 
   const createdLeads = [];
@@ -63,23 +68,29 @@ export async function POST(request: Request) {
       continue;
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      const lead = await tx.lead.create({
-        data: {
-          source: "SIMULATOR",
-          name: extracted.name,
-          phone: extracted.phone,
-          email: extracted.email,
-          campaignName: extracted.campaignName,
-          formName: extracted.formName,
-          city: extracted.city,
-          notes: extracted.notes,
-          rawEmailSnippet: mail.body.slice(0, 1200),
-          status: "NEW",
-        },
-      });
+    const result = await withTransaction(async (tx) => {
+      const leadId = generateId();
+      const leadRes = await tx.query(
+        `INSERT INTO "Lead" (
+           "id", "source", "name", "phone", "email", "campaignName", "formName",
+           "city", "notes", "rawEmailSnippet", "status", "receivedAt", "createdAt", "updatedAt"
+         ) VALUES ($1, 'SIMULATOR', $2, $3, $4, $5, $6, $7, $8, $9, 'NEW', NOW(), NOW(), NOW())
+         RETURNING *`,
+        [
+          leadId,
+          extracted.name,
+          extracted.phone,
+          extracted.email,
+          extracted.campaignName,
+          extracted.formName,
+          extracted.city,
+          extracted.notes,
+          mail.body.slice(0, 1200),
+        ]
+      );
+      const lead = leadRes.rows[0];
 
-      const assignment = await assignLeadRoundRobin(tx, lead.id);
+      const assignment = await assignLeadRoundRobin(tx, leadId);
       return {
         ...lead,
         assignedAgentId: assignment.assignedAgentId,
@@ -94,15 +105,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: errors[0] }, { status: 400 });
   }
 
-  await prisma.syncLog.create({
-    data: {
-      triggeredBy: "SIMULATOR",
-      messagesScanned: emailsToIngest.length,
-      leadsCreated: createdLeads.length,
-      duplicatesSkipped: 0,
-      errors: errors.length > 0 ? errors.join("; ") : null,
-    },
-  });
+  await query(
+    `INSERT INTO "SyncLog" ("id", "triggeredBy", "messagesScanned", "leadsCreated", "duplicatesSkipped", "errors", "createdAt")
+     VALUES ($1, 'SIMULATOR', $2, $3, 0, $4, NOW())`,
+    [
+      generateId(),
+      emailsToIngest.length,
+      createdLeads.length,
+      errors.length > 0 ? errors.join("; ") : null,
+    ]
+  );
 
   return NextResponse.json({
     leadsCreated: createdLeads.length,

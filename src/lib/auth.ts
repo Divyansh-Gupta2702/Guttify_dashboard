@@ -3,7 +3,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, UserRole } from "./constants";
-import { prisma } from "./prisma";
+import { queryOne } from "./db";
 
 export interface SessionPayload {
   userId: string;
@@ -11,11 +11,31 @@ export interface SessionPayload {
   email: string | null;
   registeredIp: string | null;
   name: string;
+  isActive?: boolean;
+  pausedByManager?: boolean;
+  tokenVersion: number;
+}
+
+const KNOWN_WEAK_SECRETS = new Set([
+  "change-this-to-a-long-random-secret",
+  "dev-meta-leads-crm-secret-change-in-production-32chars",
+  "replace-with-a-long-random-secret",
+]);
+
+export function isAuthSecretWeak(secret: string | undefined): boolean {
+  const trimmed = secret?.trim() || "";
+  return trimmed.length < 32 || KNOWN_WEAK_SECRETS.has(trimmed);
 }
 
 function getAuthSecret(): Uint8Array {
+  const configured = process.env.AUTH_SECRET?.trim();
+  if (process.env.NODE_ENV === "production" && isAuthSecretWeak(configured)) {
+    throw new Error(
+      "AUTH_SECRET must be set to a unique random string of at least 32 characters in production."
+    );
+  }
   const secret =
-    process.env.AUTH_SECRET || "dev-meta-leads-crm-secret-change-in-production-32chars";
+    configured || "dev-meta-leads-crm-secret-change-in-production-32chars";
   return new TextEncoder().encode(secret);
 }
 
@@ -30,11 +50,14 @@ export async function verifyPassword(
   return bcrypt.compare(password, hash);
 }
 
-export async function signSessionToken(payload: SessionPayload): Promise<string> {
+export async function signSessionToken(
+  payload: SessionPayload,
+  expiresIn: string = "7d"
+): Promise<string> {
   return new SignJWT({ ...payload })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime(expiresIn)
     .sign(getAuthSecret());
 }
 
@@ -46,7 +69,8 @@ export async function verifySessionToken(
     if (
       typeof payload.userId !== "string" ||
       typeof payload.role !== "string" ||
-      typeof payload.name !== "string"
+      typeof payload.name !== "string" ||
+      typeof payload.tokenVersion !== "number"
     ) {
       return null;
     }
@@ -57,6 +81,7 @@ export async function verifySessionToken(
       registeredIp:
         typeof payload.registeredIp === "string" ? payload.registeredIp : null,
       name: payload.name,
+      tokenVersion: payload.tokenVersion,
     };
   } catch {
     return null;
@@ -71,18 +96,29 @@ export async function getSessionUser(): Promise<SessionPayload | null> {
   const session = await verifySessionToken(token);
   if (!session) return null;
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.userId },
-    select: {
-      id: true,
-      role: true,
-      email: true,
-      registeredIp: true,
-      name: true,
-      approvalStatus: true,
-    },
-  });
-  if (!user || user.approvalStatus !== "APPROVED") return null;
+  const user = await queryOne<{
+    id: string;
+    role: string;
+    email: string | null;
+    registeredIp: string | null;
+    name: string;
+    approvalStatus: string;
+    isActive: boolean;
+    pausedByManager: boolean;
+    tokenVersion: number;
+  }>(
+    `SELECT "id", "role", "email", "registeredIp", "name", "approvalStatus", "isActive", "pausedByManager", "tokenVersion"
+     FROM "User"
+     WHERE "id" = $1`,
+    [session.userId]
+  );
+  if (
+    !user ||
+    user.approvalStatus !== "APPROVED" ||
+    user.tokenVersion !== session.tokenVersion
+  ) {
+    return null;
+  }
 
   return {
     userId: user.id,
@@ -90,6 +126,9 @@ export async function getSessionUser(): Promise<SessionPayload | null> {
     email: user.email,
     registeredIp: user.registeredIp,
     name: user.name,
+    isActive: user.isActive,
+    pausedByManager: user.pausedByManager,
+    tokenVersion: user.tokenVersion,
   };
 }
 

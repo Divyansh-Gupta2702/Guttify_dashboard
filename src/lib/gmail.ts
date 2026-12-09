@@ -1,10 +1,14 @@
+import dns from "node:dns/promises";
+import net from "node:net";
 import { google, gmail_v1 } from "googleapis";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { DEFAULT_GMAIL_SEARCH_QUERY } from "./constants";
+import { decryptSecret, encryptSecret } from "./crypto";
 import { assignLeadRoundRobin } from "./distribution";
 import { parseMetaLeadEmail } from "./email-parser";
-import { prisma } from "./prisma";
+import { isPrivateOrLoopbackIp } from "./ip";
+import { generateId, query, queryOne, withTransaction } from "./db";
 
 const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
@@ -25,6 +29,7 @@ export interface ResolvedGmailConnection {
   autoSyncEnabled: boolean;
   autoSyncIntervalMinutes: number;
   lastImapUid: number | null;
+  imapUidValidity: number | null;
   lastSyncedAt: Date | null;
 }
 
@@ -60,7 +65,23 @@ export function getEnvGmailImapConfig(): {
 }
 
 export async function resolveGmailConnection(): Promise<ResolvedGmailConnection | null> {
-  const row = await prisma.gmailConnection.findUnique({ where: { id: 1 } });
+  const row = await queryOne<{
+    id: number;
+    authMethod: string;
+    emailAddress: string | null;
+    accessToken: string | null;
+    refreshToken: string | null;
+    expiryDate: string | number | null;
+    imapHost: string | null;
+    imapPort: number | null;
+    imapPassword: string | null;
+    lastImapUid: number | null;
+    imapUidValidity: number | null;
+    searchQuery: string;
+    lastSyncedAt: Date | null;
+    autoSyncEnabled: boolean;
+    autoSyncIntervalMinutes: number;
+  }>(`SELECT * FROM "GmailConnection" WHERE "id" = 1`);
   const defaultQuery =
     process.env.GMAIL_DEFAULT_QUERY?.trim() || DEFAULT_GMAIL_SEARCH_QUERY;
   const searchQuery = row?.searchQuery?.trim() || defaultQuery;
@@ -84,6 +105,7 @@ export async function resolveGmailConnection(): Promise<ResolvedGmailConnection 
       autoSyncEnabled,
       autoSyncIntervalMinutes,
       lastImapUid: sameMailbox ? row?.lastImapUid ?? null : null,
+      imapUidValidity: sameMailbox ? row?.imapUidValidity ?? null : null,
       lastSyncedAt: sameMailbox ? row?.lastSyncedAt ?? null : null,
     };
   }
@@ -92,14 +114,15 @@ export async function resolveGmailConnection(): Promise<ResolvedGmailConnection 
     return null;
   }
 
-  if (row.authMethod === "IMAP" && row.emailAddress && row.imapPassword) {
+  const decryptedImapPassword = decryptSecret(row.imapPassword);
+  if (row.authMethod === "IMAP" && row.emailAddress && decryptedImapPassword) {
     return {
       source: "SETTINGS",
       authMethod: "IMAP",
       emailAddress: row.emailAddress,
       imapHost: row.imapHost || "imap.gmail.com",
       imapPort: row.imapPort || 993,
-      imapPassword: row.imapPassword,
+      imapPassword: decryptedImapPassword,
       accessToken: null,
       refreshToken: null,
       expiryDate: null,
@@ -107,11 +130,14 @@ export async function resolveGmailConnection(): Promise<ResolvedGmailConnection 
       autoSyncEnabled,
       autoSyncIntervalMinutes,
       lastImapUid: row.lastImapUid,
+      imapUidValidity: row.imapUidValidity ?? null,
       lastSyncedAt: row.lastSyncedAt,
     };
   }
 
-  if (row.accessToken || row.refreshToken) {
+  const decryptedAccessToken = decryptSecret(row.accessToken);
+  const decryptedRefreshToken = decryptSecret(row.refreshToken);
+  if (decryptedAccessToken || decryptedRefreshToken) {
     return {
       source: "SETTINGS",
       authMethod: "OAUTH2",
@@ -119,13 +145,14 @@ export async function resolveGmailConnection(): Promise<ResolvedGmailConnection 
       imapHost: row.imapHost || "imap.gmail.com",
       imapPort: row.imapPort || 993,
       imapPassword: null,
-      accessToken: row.accessToken,
-      refreshToken: row.refreshToken,
-      expiryDate: row.expiryDate,
+      accessToken: decryptedAccessToken,
+      refreshToken: decryptedRefreshToken,
+      expiryDate: row.expiryDate ? BigInt(row.expiryDate) : null,
       searchQuery,
       autoSyncEnabled,
       autoSyncIntervalMinutes,
       lastImapUid: null,
+      imapUidValidity: null,
       lastSyncedAt: row.lastSyncedAt,
     };
   }
@@ -179,28 +206,75 @@ export async function handleGmailOAuthCallback(code: string): Promise<{
   const userInfo = await oauth2.userinfo.get();
   const emailAddress = userInfo.data.email ?? null;
 
-  await prisma.gmailConnection.upsert({
-    where: { id: 1 },
-    update: {
-      authMethod: "OAUTH2",
+  const defaultQuery =
+    process.env.GMAIL_DEFAULT_QUERY || DEFAULT_GMAIL_SEARCH_QUERY;
+  await query(
+    `INSERT INTO "GmailConnection" ("id", "authMethod", "emailAddress", "accessToken", "refreshToken", "expiryDate", "searchQuery", "updatedAt")
+     VALUES (1, 'OAUTH2', $1, $2, $3, $4, $5, NOW())
+     ON CONFLICT ("id") DO UPDATE
+     SET "authMethod" = 'OAUTH2',
+         "emailAddress" = EXCLUDED."emailAddress",
+         "accessToken" = COALESCE(EXCLUDED."accessToken", "GmailConnection"."accessToken"),
+         "refreshToken" = COALESCE(EXCLUDED."refreshToken", "GmailConnection"."refreshToken"),
+         "expiryDate" = COALESCE(EXCLUDED."expiryDate", "GmailConnection"."expiryDate"),
+         "updatedAt" = NOW()`,
+    [
       emailAddress,
-      accessToken: tokens.access_token ?? undefined,
-      refreshToken: tokens.refresh_token ?? undefined,
-      expiryDate: tokens.expiry_date ? BigInt(tokens.expiry_date) : undefined,
-    },
-    create: {
-      id: 1,
-      authMethod: "OAUTH2",
-      emailAddress,
-      accessToken: tokens.access_token ?? null,
-      refreshToken: tokens.refresh_token ?? null,
-      expiryDate: tokens.expiry_date ? BigInt(tokens.expiry_date) : null,
-      searchQuery:
-        process.env.GMAIL_DEFAULT_QUERY || DEFAULT_GMAIL_SEARCH_QUERY,
-    },
-  });
+      tokens.access_token ? encryptSecret(tokens.access_token) : null,
+      tokens.refresh_token ? encryptSecret(tokens.refresh_token) : null,
+      tokens.expiry_date ?? null,
+      defaultQuery,
+    ]
+  );
 
   return { emailAddress };
+}
+
+function isBlockedIpAddress(ip: string): boolean {
+  if (isPrivateOrLoopbackIp(ip)) return true;
+  if (ip.startsWith("169.254.") || ip.startsWith("0.") || ip.startsWith("100.64.")) {
+    return true;
+  }
+  const lower = ip.toLowerCase();
+  if (
+    lower === "::1" ||
+    lower === "::" ||
+    lower.startsWith("fe80:") ||
+    lower.startsWith("fc") ||
+    lower.startsWith("fd")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function assertSafePublicImapHost(
+  host: string,
+  port: number
+): Promise<void> {
+  if (port !== 993) {
+    throw new Error("Only TLS IMAP on port 993 is supported.");
+  }
+  const clean = host.trim().toLowerCase();
+  if (
+    !clean ||
+    clean === "localhost" ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".internal") ||
+    !/^[a-z0-9.-]+$/.test(clean)
+  ) {
+    throw new Error("Invalid IMAP hostname.");
+  }
+  if (net.isIP(clean)) {
+    if (isBlockedIpAddress(clean)) {
+      throw new Error("Private or internal IMAP IP addresses are not allowed.");
+    }
+    return;
+  }
+  const records = await dns.lookup(clean, { all: true });
+  if (records.length === 0 || records.some((r) => isBlockedIpAddress(r.address))) {
+    throw new Error("IMAP host resolves to a disallowed internal IP address.");
+  }
 }
 
 export async function connectGmailImap(params: {
@@ -215,10 +289,12 @@ export async function connectGmailImap(params: {
   const imapHost = params.imapHost?.trim() || "imap.gmail.com";
   const imapPort = params.imapPort ?? 993;
 
+  await assertSafePublicImapHost(imapHost, imapPort);
+
   const client = new ImapFlow({
     host: imapHost,
     port: imapPort,
-    secure: imapPort === 993,
+    secure: true,
     auth: {
       user: emailAddress,
       pass: cleanPass,
@@ -226,6 +302,7 @@ export async function connectGmailImap(params: {
     logger: false,
     connectionTimeout: 15000,
     greetingTimeout: 10000,
+    socketTimeout: 20000,
   });
 
   try {
@@ -233,40 +310,37 @@ export async function connectGmailImap(params: {
     await client.logout();
   } catch (err) {
     client.close();
-    const reason = err instanceof Error ? err.message : "Authentication failed";
+    console.error("IMAP connect error:", err);
     throw new Error(
-      `Failed to connect to ${imapHost}: ${reason}. Make sure IMAP is enabled and you are using a 16-character Gmail App Password.`
+      `Failed to authenticate with ${imapHost}. Make sure IMAP is enabled and you are using a 16-character Gmail App Password.`
     );
   }
 
-  const existing = await prisma.gmailConnection.findUnique({ where: { id: 1 } });
-  const query =
+  const existing = await queryOne<{ searchQuery: string | null }>(
+    `SELECT "searchQuery" FROM "GmailConnection" WHERE "id" = 1`
+  );
+  const searchQueryStr =
     params.searchQuery?.trim() ||
     existing?.searchQuery ||
     process.env.GMAIL_DEFAULT_QUERY || DEFAULT_GMAIL_SEARCH_QUERY;
 
-  await prisma.gmailConnection.upsert({
-    where: { id: 1 },
-    update: {
-      authMethod: "IMAP",
-      emailAddress,
-      imapHost,
-      imapPort,
-      imapPassword: cleanPass,
-      lastImapUid: null,
-      searchQuery: query,
-    },
-    create: {
-      id: 1,
-      authMethod: "IMAP",
-      emailAddress,
-      imapHost,
-      imapPort,
-      imapPassword: cleanPass,
-      lastImapUid: null,
-      searchQuery: query,
-    },
-  });
+  const encryptedPass = encryptSecret(cleanPass);
+
+  await query(
+    `INSERT INTO "GmailConnection" ("id", "authMethod", "emailAddress", "imapHost", "imapPort", "imapPassword", "lastImapUid", "imapUidValidity", "searchQuery", "updatedAt")
+     VALUES (1, 'IMAP', $1, $2, $3, $4, NULL, NULL, $5, NOW())
+     ON CONFLICT ("id") DO UPDATE
+     SET "authMethod" = 'IMAP',
+         "emailAddress" = EXCLUDED."emailAddress",
+         "imapHost" = EXCLUDED."imapHost",
+         "imapPort" = EXCLUDED."imapPort",
+         "imapPassword" = EXCLUDED."imapPassword",
+         "lastImapUid" = NULL,
+         "imapUidValidity" = NULL,
+         "searchQuery" = EXCLUDED."searchQuery",
+         "updatedAt" = NOW()`,
+    [emailAddress, imapHost, imapPort, encryptedPass, searchQueryStr]
+  );
 
   return { emailAddress };
 }
@@ -318,6 +392,7 @@ async function syncGmailImapLeads(
     imapPassword: string | null;
     searchQuery: string;
     lastImapUid: number | null;
+    imapUidValidity: number | null;
   },
   triggeredBy: "MANUAL" | "AUTO"
 ) {
@@ -325,30 +400,53 @@ async function syncGmailImapLeads(
     throw new Error("Gmail IMAP credentials are not saved yet.");
   }
 
+  const imapHost = connection.imapHost || "imap.gmail.com";
+  const imapPort = connection.imapPort || 993;
+  await assertSafePublicImapHost(imapHost, imapPort);
+
   const client = new ImapFlow({
-    host: connection.imapHost || "imap.gmail.com",
-    port: connection.imapPort || 993,
-    secure: (connection.imapPort || 993) === 993,
+    host: imapHost,
+    port: imapPort,
+    secure: true,
     auth: {
       user: connection.emailAddress,
       pass: connection.imapPassword,
     },
     logger: false,
     connectionTimeout: 20000,
+    greetingTimeout: 10000,
+    socketTimeout: 30000,
   });
 
   let messagesScanned = 0;
   let leadsCreated = 0;
   let duplicatesSkipped = 0;
   const errorMessages: string[] = [];
-  const watermark = connection.lastImapUid ?? 0;
+  let watermark = connection.lastImapUid ?? 0;
   let maxSeenUid = watermark;
+  let currentUidValidity: number | null = connection.imapUidValidity;
 
   await client.connect();
 
   try {
     const lock = await client.getMailboxLock("INBOX");
     try {
+      const mailboxUidValidity =
+        typeof client.mailbox === "object" && client.mailbox?.uidValidity
+          ? Number(client.mailbox.uidValidity)
+          : null;
+      if (
+        mailboxUidValidity !== null &&
+        currentUidValidity !== null &&
+        mailboxUidValidity !== currentUidValidity
+      ) {
+        watermark = 0;
+        maxSeenUid = 0;
+      }
+      if (mailboxUidValidity !== null) {
+        currentUidValidity = mailboxUidValidity;
+      }
+
       let uids = await client.search(
         { gmraw: connection.searchQuery },
         { uid: true }
@@ -359,14 +457,15 @@ async function syncGmailImapLeads(
         uids = await client.search({ all: true }, { uid: true });
       }
 
-      const allUids = Array.isArray(uids) ? uids : [];
+      const allUids = (Array.isArray(uids) ? uids : []).sort((a, b) => a - b);
       const incrementalUids =
         watermark > 0 ? allUids.filter((u) => u > watermark) : allUids;
-      const recentUids = incrementalUids.slice(-200);
+      // Process chronologically (oldest-first) in batches of 200 so watermark advances fairly without skipping older emails
+      const batchUids = incrementalUids.slice(0, 200);
 
-      if (recentUids.length > 0) {
+      if (batchUids.length > 0) {
         for await (const msg of client.fetch(
-          recentUids,
+          batchUids,
           { uid: true, envelope: true, internalDate: true, source: true },
           { uid: true }
         )) {
@@ -376,12 +475,13 @@ async function syncGmailImapLeads(
           messagesScanned += 1;
 
           const dedupId =
-            msg.envelope?.messageId?.trim() || `imap-uid-${msg.uid}`;
+            msg.envelope?.messageId?.trim() ||
+            `imap-uid-${currentUidValidity ?? 0}-${msg.uid}`;
 
-          const existing = await prisma.lead.findUnique({
-            where: { gmailMessageId: dedupId },
-            select: { id: true },
-          });
+          const existing = await queryOne<{ id: string }>(
+            `SELECT "id" FROM "Lead" WHERE "gmailMessageId" = $1`,
+            [dedupId]
+          );
           if (existing) {
             duplicatesSkipped += 1;
             continue;
@@ -419,25 +519,30 @@ async function syncGmailImapLeads(
                 ? msg.internalDate
                 : new Date());
 
-            await prisma.$transaction(async (tx) => {
-              const lead = await tx.lead.create({
-                data: {
-                  gmailMessageId: dedupId,
-                  source: "GMAIL_IMAP",
-                  name: parsedLead.name,
-                  phone: parsedLead.phone,
-                  email: parsedLead.email,
-                  campaignName: parsedLead.campaignName,
-                  formName: parsedLead.formName,
-                  city: parsedLead.city,
-                  notes: parsedLead.notes,
-                  rawEmailSnippet: body.slice(0, 1200),
-                  status: "NEW",
+            await withTransaction(async (tx) => {
+              const leadId = generateId();
+              await tx.query(
+                `INSERT INTO "Lead" (
+                   "id", "gmailMessageId", "source", "name", "phone", "email",
+                   "campaignName", "formName", "city", "notes", "rawEmailSnippet",
+                   "status", "receivedAt", "createdAt", "updatedAt"
+                 ) VALUES ($1, $2, 'GMAIL_IMAP', $3, $4, $5, $6, $7, $8, $9, $10, 'NEW', $11, NOW(), NOW())`,
+                [
+                  leadId,
+                  dedupId,
+                  parsedLead.name,
+                  parsedLead.phone,
+                  parsedLead.email,
+                  parsedLead.campaignName,
+                  parsedLead.formName,
+                  parsedLead.city,
+                  parsedLead.notes,
+                  body.slice(0, 1200),
                   receivedAt,
-                },
-              });
+                ]
+              );
 
-              await assignLeadRoundRobin(tx, lead.id);
+              await assignLeadRoundRobin(tx, leadId);
             });
 
             leadsCreated += 1;
@@ -457,39 +562,38 @@ async function syncGmailImapLeads(
 
   const imapErrors = errorMessages.length > 0 ? errorMessages.join("; ") : null;
 
-  await prisma.$transaction([
-    prisma.gmailConnection.upsert({
-      where: { id: 1 },
-      update: {
-        authMethod: "IMAP",
-        emailAddress: connection.emailAddress,
-        imapHost: connection.imapHost || "imap.gmail.com",
-        imapPort: connection.imapPort || 993,
-        searchQuery: connection.searchQuery,
-        lastSyncedAt: new Date(),
-        ...(maxSeenUid > watermark ? { lastImapUid: maxSeenUid } : {}),
-      },
-      create: {
-        id: 1,
-        authMethod: "IMAP",
-        emailAddress: connection.emailAddress,
-        imapHost: connection.imapHost || "imap.gmail.com",
-        imapPort: connection.imapPort || 993,
-        searchQuery: connection.searchQuery,
-        lastSyncedAt: new Date(),
-        ...(maxSeenUid > watermark ? { lastImapUid: maxSeenUid } : {}),
-      },
-    }),
-    prisma.syncLog.create({
-      data: {
-        triggeredBy,
-        messagesScanned,
-        leadsCreated,
-        duplicatesSkipped,
-        errors: imapErrors,
-      },
-    }),
-  ]);
+  await withTransaction(async (tx) => {
+    const nextUid = maxSeenUid > watermark ? maxSeenUid : null;
+    await tx.query(
+      `INSERT INTO "GmailConnection" (
+         "id", "authMethod", "emailAddress", "imapHost", "imapPort", "searchQuery",
+         "lastSyncedAt", "lastImapUid", "imapUidValidity", "updatedAt"
+       ) VALUES (1, 'IMAP', $1, $2, $3, $4, NOW(), $5, $6, NOW())
+       ON CONFLICT ("id") DO UPDATE
+       SET "authMethod" = 'IMAP',
+           "emailAddress" = EXCLUDED."emailAddress",
+           "imapHost" = EXCLUDED."imapHost",
+           "imapPort" = EXCLUDED."imapPort",
+           "searchQuery" = EXCLUDED."searchQuery",
+           "lastSyncedAt" = NOW(),
+           "lastImapUid" = COALESCE($5, "GmailConnection"."lastImapUid"),
+           "imapUidValidity" = COALESCE($6, "GmailConnection"."imapUidValidity"),
+           "updatedAt" = NOW()`,
+      [
+        connection.emailAddress,
+        connection.imapHost || "imap.gmail.com",
+        connection.imapPort || 993,
+        connection.searchQuery,
+        nextUid,
+        currentUidValidity,
+      ]
+    );
+    await tx.query(
+      `INSERT INTO "SyncLog" ("id", "triggeredBy", "messagesScanned", "leadsCreated", "duplicatesSkipped", "errors", "createdAt")
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+      [generateId(), triggeredBy, messagesScanned, leadsCreated, duplicatesSkipped, imapErrors]
+    );
+  });
 
   return {
     messagesScanned,
@@ -541,38 +645,57 @@ export async function syncGmailLeads(
     });
 
     oauth2Client.on("tokens", async (tokens) => {
-      await prisma.gmailConnection.update({
-        where: { id: 1 },
-        data: {
-          accessToken: tokens.access_token ?? undefined,
-          refreshToken: tokens.refresh_token ?? undefined,
-          expiryDate: tokens.expiry_date ? BigInt(tokens.expiry_date) : undefined,
-        },
-      });
+      await query(
+        `UPDATE "GmailConnection"
+         SET "accessToken" = COALESCE($1, "accessToken"),
+             "refreshToken" = COALESCE($2, "refreshToken"),
+             "expiryDate" = COALESCE($3, "expiryDate"),
+             "updatedAt" = NOW()
+         WHERE "id" = 1`,
+        [
+          tokens.access_token ? encryptSecret(tokens.access_token) : null,
+          tokens.refresh_token ? encryptSecret(tokens.refresh_token) : null,
+          tokens.expiry_date ?? null,
+        ]
+      );
     });
 
     const gmail = google.gmail({ version: "v1", auth: oauth2Client });
+    // Narrow query incrementally using lastSyncedAt (minus a 10-minute safety overlap)
+    const afterClause = connection.lastSyncedAt
+      ? ` after:${Math.max(0, Math.floor(connection.lastSyncedAt.getTime() / 1000) - 600)}`
+      : "";
     const listRes = await gmail.users.messages.list({
       userId: "me",
-      q: connection.searchQuery,
+      q: `(${connection.searchQuery})${afterClause}`,
       maxResults: 200,
     });
 
-    const messageRefs = listRes.data.messages ?? [];
+    const messageRefs = (listRes.data.messages ?? []).filter(
+      (r): r is { id: string } => Boolean(r.id)
+    );
+    const existingRows =
+      messageRefs.length > 0
+        ? (
+            await query<{ gmailMessageId: string | null }>(
+              `SELECT "gmailMessageId" FROM "Lead" WHERE "gmailMessageId" = ANY($1::text[])`,
+              [messageRefs.map((r) => r.id)]
+            )
+          ).rows
+        : [];
+    const existingIds = new Set(
+      existingRows.map((r) => r.gmailMessageId).filter(Boolean)
+    );
+
     let messagesScanned = 0;
     let leadsCreated = 0;
     let duplicatesSkipped = 0;
     const oauthErrorMessages: string[] = [];
 
     for (const ref of messageRefs) {
-      if (!ref.id) continue;
       messagesScanned += 1;
 
-      const existing = await prisma.lead.findUnique({
-        where: { gmailMessageId: ref.id },
-        select: { id: true },
-      });
-      if (existing) {
+      if (existingIds.has(ref.id)) {
         duplicatesSkipped += 1;
         continue;
       }
@@ -602,25 +725,30 @@ export async function syncGmailLeads(
           ? new Date(Number(msgRes.data.internalDate))
           : new Date();
 
-        await prisma.$transaction(async (tx) => {
-          const lead = await tx.lead.create({
-            data: {
-              gmailMessageId: ref.id,
-              source: "GMAIL",
-              name: parsed.name,
-              phone: parsed.phone,
-              email: parsed.email,
-              campaignName: parsed.campaignName,
-              formName: parsed.formName,
-              city: parsed.city,
-              notes: parsed.notes,
-              rawEmailSnippet: body.slice(0, 1200),
-              status: "NEW",
+        await withTransaction(async (tx) => {
+          const leadId = generateId();
+          await tx.query(
+            `INSERT INTO "Lead" (
+               "id", "gmailMessageId", "source", "name", "phone", "email",
+               "campaignName", "formName", "city", "notes", "rawEmailSnippet",
+               "status", "receivedAt", "createdAt", "updatedAt"
+             ) VALUES ($1, $2, 'GMAIL', $3, $4, $5, $6, $7, $8, $9, $10, 'NEW', $11, NOW(), NOW())`,
+            [
+              leadId,
+              ref.id,
+              parsed.name,
+              parsed.phone,
+              parsed.email,
+              parsed.campaignName,
+              parsed.formName,
+              parsed.city,
+              parsed.notes,
+              body.slice(0, 1200),
               receivedAt,
-            },
-          });
+            ]
+          );
 
-          await assignLeadRoundRobin(tx, lead.id);
+          await assignLeadRoundRobin(tx, leadId);
         });
 
         leadsCreated += 1;
@@ -633,21 +761,16 @@ export async function syncGmailLeads(
     const oauthErrors =
       oauthErrorMessages.length > 0 ? oauthErrorMessages.join("; ") : null;
 
-    await prisma.$transaction([
-      prisma.gmailConnection.update({
-        where: { id: 1 },
-        data: { lastSyncedAt: new Date() },
-      }),
-      prisma.syncLog.create({
-        data: {
-          triggeredBy,
-          messagesScanned,
-          leadsCreated,
-          duplicatesSkipped,
-          errors: oauthErrors,
-        },
-      }),
-    ]);
+    await withTransaction(async (tx) => {
+      await tx.query(
+        `UPDATE "GmailConnection" SET "lastSyncedAt" = NOW(), "updatedAt" = NOW() WHERE "id" = 1`
+      );
+      await tx.query(
+        `INSERT INTO "SyncLog" ("id", "triggeredBy", "messagesScanned", "leadsCreated", "duplicatesSkipped", "errors", "createdAt")
+         VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+        [generateId(), triggeredBy, messagesScanned, leadsCreated, duplicatesSkipped, oauthErrors]
+      );
+    });
 
     return {
       messagesScanned,

@@ -6,6 +6,17 @@ const proxyHost = process.env.PROXY_HOST || "0.0.0.0";
 const targetHost = process.env.TARGET_HOST || "127.0.0.1";
 const targetPort = parseInt(process.env.TARGET_PORT || "3000", 10);
 
+const HOP_BY_HOP_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+
 function normalizeIp(raw) {
   if (!raw) return "127.0.0.1";
   if (raw === "::1" || raw === "0:0:0:0:0:0:0:1") return "127.0.0.1";
@@ -40,7 +51,12 @@ function getPrivateLanIps() {
 
 const server = http.createServer((req, res) => {
   const clientIp = normalizeIp(req.socket?.remoteAddress);
-  const headers = { ...req.headers };
+  const headers = {};
+  for (const [key, val] of Object.entries(req.headers)) {
+    if (!HOP_BY_HOP_HEADERS.has(key.toLowerCase()) && val !== undefined) {
+      headers[key] = val;
+    }
+  }
   headers["x-forwarded-for"] = clientIp;
   headers["x-real-ip"] = clientIp;
   if (req.headers.host) {
@@ -57,23 +73,33 @@ const server = http.createServer((req, res) => {
       headers,
     },
     (proxyRes) => {
+      proxyRes.on("error", () => {
+        if (!res.destroyed) res.destroy();
+      });
       res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
       proxyRes.pipe(res);
     }
   );
 
-  proxyReq.on("error", (err) => {
+  proxyReq.setTimeout(30_000, () => {
+    proxyReq.destroy(new Error("Upstream timeout"));
+  });
+
+  proxyReq.on("error", () => {
     if (!res.headersSent) {
       res.writeHead(502, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          error: "Upstream MetaLeads CRM container unreachable",
-          detail: err.message,
+          error: "Upstream MetaLeads CRM server unreachable",
         })
       );
-    } else {
+    } else if (!res.destroyed) {
       res.destroy();
     }
+  });
+
+  req.on("error", () => {
+    proxyReq.destroy();
   });
 
   req.pipe(proxyReq);

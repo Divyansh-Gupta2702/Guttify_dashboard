@@ -2,21 +2,24 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { connectGmailImap } from "@/lib/gmail";
+import { parseJsonBody } from "@/lib/http";
 
 const imapConnectSchema = z.object({
-  emailAddress: z.string().email(),
-  appPassword: z.string().min(8),
-  imapHost: z.string().optional(),
-  imapPort: z.number().int().optional(),
-  searchQuery: z.string().optional(),
+  emailAddress: z.string().trim().email().max(254),
+  appPassword: z.string().min(8).max(128),
+  imapHost: z.string().trim().max(253).optional(),
+  imapPort: z.number().int().min(1).max(65535).optional(),
+  searchQuery: z.string().trim().max(300).optional(),
 });
 
 export async function POST(request: Request) {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const json = await request.json();
-  const parsed = imapConnectSchema.safeParse(json);
+  const body = await parseJsonBody(request);
+  if (body.errorResponse) return body.errorResponse;
+
+  const parsed = imapConnectSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Valid Gmail address and 16-character App Password are required." },

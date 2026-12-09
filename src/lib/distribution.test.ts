@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Prisma } from "@prisma/client";
+import type { DbClient } from "./db";
 import {
-  ACTIVE_ASSIGNED_LEAD_WHERE,
   assignLeadRoundRobin,
   distributeUnassignedLeads,
   handleOrderDispatched,
@@ -26,58 +25,44 @@ function createMockTx(
   const assignments: Array<{ leadId: string; agentId: string }> = [];
 
   const tx = {
-    user: {
-      findMany: async ({
-        where,
-        select,
-      }: {
-        where: { role: string; isActive: boolean };
-        select?: {
-          _count?: {
-            select?: { assignedLeads?: { where?: unknown } };
-          };
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM "User"')) {
+        return {
+          rows: agents
+            .filter((a) => a.isActive)
+            .map((a) => ({
+              id: a.id,
+              name: a.name,
+              leadsAllowed: a.leadsAllowed ?? null,
+              assignedLeadsCount: counts.get(a.id) ?? 0,
+            })),
+          rowCount: agents.filter((a) => a.isActive).length,
         };
-      }) => {
-        expect(select?._count?.select?.assignedLeads?.where).toEqual(
-          ACTIVE_ASSIGNED_LEAD_WHERE
-        );
-        return agents
-          .filter((a) => !where.isActive || a.isActive)
-          .map((a) => ({
-            id: a.id,
-            name: a.name,
-            leadsAllowed: a.leadsAllowed ?? null,
-            _count: { assignedLeads: counts.get(a.id) ?? 0 },
-          }));
-      },
+      }
+      if (sql.includes('SELECT "lastAssignedUserId" FROM "DistributionState"')) {
+        return { rows: [{ lastAssignedUserId: cursor }], rowCount: 1 };
+      }
+      if (sql.includes('UPDATE "DistributionState"')) {
+        cursor = params[0] as string;
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('SELECT "id" FROM "Lead"')) {
+        return {
+          rows: Array.from(unassigned).map((id) => ({ id })),
+          rowCount: unassigned.size,
+        };
+      }
+      if (sql.includes('UPDATE "Lead"')) {
+        const agentId = params[0] as string;
+        const leadId = params[2] as string;
+        counts.set(agentId, (counts.get(agentId) ?? 0) + 1);
+        unassigned.delete(leadId);
+        assignments.push({ leadId, agentId });
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
     },
-    distributionState: {
-      upsert: async () => ({ id: 1, lastAssignedUserId: cursor }),
-      update: async ({ data }: { data: { lastAssignedUserId: string } }) => {
-        cursor = data.lastAssignedUserId;
-        return { id: 1, lastAssignedUserId: cursor };
-      },
-    },
-    lead: {
-      findMany: async () =>
-        Array.from(unassigned).map((id) => ({ id })),
-      update: async ({
-        where,
-        data,
-      }: {
-        where: { id: string };
-        data: { assignedAgentId: string };
-      }) => {
-        counts.set(
-          data.assignedAgentId,
-          (counts.get(data.assignedAgentId) ?? 0) + 1
-        );
-        unassigned.delete(where.id);
-        assignments.push({ leadId: where.id, agentId: data.assignedAgentId });
-        return { id: where.id, ...data };
-      },
-    },
-  } as unknown as Prisma.TransactionClient;
+  } as unknown as DbClient;
 
   return { tx, assignments };
 }

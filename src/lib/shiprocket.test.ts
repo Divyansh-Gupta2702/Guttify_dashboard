@@ -1,21 +1,14 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
-const { mockPrisma, mockFetch } = vi.hoisted(() => ({
-  mockPrisma: {
-    shiprocketConfig: {
-      findUnique: vi.fn(),
-      upsert: vi.fn(),
-    },
-    pincodeCache: {
-      findUnique: vi.fn(),
-      upsert: vi.fn(),
-    },
-  },
+const { mockQuery, mockQueryOne, mockFetch } = vi.hoisted(() => ({
+  mockQuery: vi.fn(),
+  mockQueryOne: vi.fn(),
   mockFetch: vi.fn(),
 }));
 
-vi.mock("./prisma", () => ({
-  prisma: mockPrisma,
+vi.mock("./db", () => ({
+  query: mockQuery,
+  queryOne: mockQueryOne,
 }));
 
 vi.stubGlobal("fetch", mockFetch);
@@ -28,8 +21,7 @@ import {
 describe("Shiprocket pincode validation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockPrisma.pincodeCache.findUnique.mockResolvedValue(null);
-    mockPrisma.pincodeCache.upsert.mockResolvedValue({});
+    mockQuery.mockResolvedValue({});
   });
 
   it("validates 6-digit Indian pincode format", () => {
@@ -43,7 +35,7 @@ describe("Shiprocket pincode validation", () => {
   it("returns configured: false when Shiprocket is not configured", async () => {
     delete process.env.SHIPROCKET_EMAIL;
     delete process.env.SHIPROCKET_PASSWORD;
-    mockPrisma.shiprocketConfig.findUnique.mockResolvedValue(null);
+    mockQueryOne.mockResolvedValue(null);
 
     const res = await validatePincodeWithShiprocket("400050");
     expect(res).toMatchObject({
@@ -54,23 +46,23 @@ describe("Shiprocket pincode validation", () => {
   });
 
   it("returns cached pincode result without calling Shiprocket API", async () => {
-    mockPrisma.shiprocketConfig.findUnique.mockResolvedValue({
-      id: 1,
-      email: "api@lifechart.in",
-      password: "secret",
-      pickupPostcode: "110030",
-      token: "cached-jwt",
-      tokenFetchedAt: new Date(),
-    });
-
-    mockPrisma.pincodeCache.findUnique.mockResolvedValue({
-      pincode: "400050",
-      valid: true,
-      city: "Mumbai",
-      state: "Maharashtra",
-      message: "Valid pincode (Mumbai, Maharashtra)",
-      checkedAt: new Date(),
-    });
+    mockQueryOne
+      .mockResolvedValueOnce({
+        id: 1,
+        email: "api@lifechart.in",
+        password: "secret",
+        pickupPostcode: "110030",
+        token: "cached-jwt",
+        tokenFetchedAt: new Date(),
+      })
+      .mockResolvedValueOnce({
+        pincode: "400050",
+        valid: true,
+        city: "Mumbai",
+        state: "Maharashtra",
+        message: "Valid pincode (Mumbai, Maharashtra)",
+        checkedAt: new Date(),
+      });
 
     const res = await validatePincodeWithShiprocket("400050");
     expect(res).toMatchObject({
@@ -88,8 +80,7 @@ describe("Shiprocket pincode validation", () => {
     process.env.SHIPROCKET_EMAIL = "env-api@lifechart.in";
     process.env.SHIPROCKET_PASSWORD = "env-password";
     process.env.SHIPROCKET_PICKUP_POSTCODE = "110001";
-    mockPrisma.shiprocketConfig.findUnique.mockResolvedValue(null);
-    mockPrisma.shiprocketConfig.upsert.mockResolvedValue({});
+    mockQueryOne.mockResolvedValue(null);
 
     mockFetch
       .mockResolvedValueOnce({
@@ -124,14 +115,16 @@ describe("Shiprocket pincode validation", () => {
   });
 
   it("validates pincode via Shiprocket without returning COD/prepaid fields", async () => {
-    mockPrisma.shiprocketConfig.findUnique.mockResolvedValue({
-      id: 1,
-      email: "api@lifechart.in",
-      password: "secret",
-      pickupPostcode: "110030",
-      token: "cached-jwt",
-      tokenFetchedAt: new Date(),
-    });
+    mockQueryOne
+      .mockResolvedValueOnce({
+        id: 1,
+        email: "api@lifechart.in",
+        password: "secret",
+        pickupPostcode: "110030",
+        token: "cached-jwt",
+        tokenFetchedAt: new Date(),
+      })
+      .mockResolvedValueOnce(null);
 
     mockFetch.mockResolvedValue({
       ok: true,
@@ -158,14 +151,16 @@ describe("Shiprocket pincode validation", () => {
   });
 
   it("marks pincode invalid when Shiprocket returns no matching couriers", async () => {
-    mockPrisma.shiprocketConfig.findUnique.mockResolvedValue({
-      id: 1,
-      email: "api@lifechart.in",
-      password: "secret",
-      pickupPostcode: "110030",
-      token: "cached-jwt",
-      tokenFetchedAt: new Date(),
-    });
+    mockQueryOne
+      .mockResolvedValueOnce({
+        id: 1,
+        email: "api@lifechart.in",
+        password: "secret",
+        pickupPostcode: "110030",
+        token: "cached-jwt",
+        tokenFetchedAt: new Date(),
+      })
+      .mockResolvedValueOnce(null);
 
     mockFetch.mockResolvedValue({
       ok: true,

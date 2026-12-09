@@ -1,5 +1,5 @@
 import { LIFECHART_DEFAULT_PRODUCTS } from "./lifechart-catalog";
-import { prisma } from "./prisma";
+import { queryOne, withTransaction } from "./db";
 
 const LIFECHART_PRODUCTS_ENDPOINT =
   "https://www.lifechartayurveda.in/products.json?limit=250";
@@ -13,27 +13,33 @@ interface ShopifyProductPayload {
   images?: Array<{ src?: string }>;
 }
 
-export async function ensureProductCatalogSeeded() {
-  const count = await prisma.product.count();
-  if (count > 0) return;
+let catalogSeeded = false;
 
-  for (const item of LIFECHART_DEFAULT_PRODUCTS) {
-    await prisma.product.upsert({
-      where: { handle: item.handle },
-      update: {
-        title: item.title,
-        productType: item.productType,
-        price: item.price,
-      },
-      create: {
-        id: item.id,
-        title: item.title,
-        handle: item.handle,
-        productType: item.productType,
-        price: item.price,
-      },
-    });
+export async function ensureProductCatalogSeeded() {
+  if (catalogSeeded) return;
+  const row = await queryOne<{ count: number }>(
+    `SELECT COUNT(*)::int AS "count" FROM "Product"`
+  );
+  if ((row?.count ?? 0) > 0) {
+    catalogSeeded = true;
+    return;
   }
+
+  await withTransaction(async (client) => {
+    for (const item of LIFECHART_DEFAULT_PRODUCTS) {
+      await client.query(
+        `INSERT INTO "Product" ("id", "title", "handle", "productType", "price", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+         ON CONFLICT ("handle") DO UPDATE
+         SET "title" = EXCLUDED."title",
+             "productType" = EXCLUDED."productType",
+             "price" = EXCLUDED."price",
+             "updatedAt" = NOW()`,
+        [item.id, item.title, item.handle, item.productType, item.price]
+      );
+    }
+  });
+  catalogSeeded = true;
 }
 
 export async function syncLifechartCatalog(): Promise<{ synced: number }> {
@@ -44,6 +50,7 @@ export async function syncLifechartCatalog(): Promise<{ synced: number }> {
     const res = await fetch(`${LIFECHART_PRODUCTS_ENDPOINT}&page=${page}`, {
       headers: { Accept: "application/json" },
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       throw new Error(`LifeChart website returned HTTP ${res.status}`);
@@ -56,26 +63,36 @@ export async function syncLifechartCatalog(): Promise<{ synced: number }> {
     page += 1;
   }
 
-  for (const prod of fetched) {
-    const firstPrice = Number(prod.variants?.[0]?.price ?? 0);
-    await prisma.product.upsert({
-      where: { handle: prod.handle },
-      update: {
-        title: prod.title.trim(),
-        productType: prod.product_type?.trim() || null,
-        price: Number.isFinite(firstPrice) ? firstPrice : 0,
-        imageUrl: prod.images?.[0]?.src ?? null,
-      },
-      create: {
-        id: String(prod.id),
-        title: prod.title.trim(),
-        handle: prod.handle,
-        productType: prod.product_type?.trim() || null,
-        price: Number.isFinite(firstPrice) ? firstPrice : 0,
-        imageUrl: prod.images?.[0]?.src ?? null,
-      },
+  const chunkSize = 50;
+  for (let i = 0; i < fetched.length; i += chunkSize) {
+    const chunk = fetched.slice(i, i + chunkSize);
+    await withTransaction(async (client) => {
+      for (const prod of chunk) {
+        const firstPrice = Number(prod.variants?.[0]?.price ?? 0);
+        const price = Number.isFinite(firstPrice) ? firstPrice : 0;
+        const imageUrl = prod.images?.[0]?.src ?? null;
+        await client.query(
+          `INSERT INTO "Product" ("id", "title", "handle", "productType", "price", "imageUrl", "createdAt", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+           ON CONFLICT ("handle") DO UPDATE
+           SET "title" = EXCLUDED."title",
+               "productType" = EXCLUDED."productType",
+               "price" = EXCLUDED."price",
+               "imageUrl" = EXCLUDED."imageUrl",
+               "updatedAt" = NOW()`,
+          [
+            String(prod.id),
+            prod.title.trim(),
+            prod.handle,
+            prod.product_type?.trim() || null,
+            price,
+            imageUrl,
+          ]
+        );
+      }
     });
   }
 
+  catalogSeeded = true;
   return { synced: fetched.length };
 }

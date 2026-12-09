@@ -1,15 +1,38 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
+import { SHIPMENT_STATUSES } from "@/lib/constants";
 import { handleOrderDispatched } from "@/lib/distribution";
-import { prisma } from "@/lib/prisma";
+import { parseJsonBody } from "@/lib/http";
+import { type DbClient, pool, query, queryOne, withTransaction } from "@/lib/db";
 
 const orderActionSchema = z.object({
-  action: z.enum(["CONFIRM", "DISPATCH", "CANCEL"]),
-  courierName: z.string().optional(),
-  trackingNumber: z.string().optional(),
-  managerNotes: z.string().optional(),
+  action: z.enum(["CONFIRM", "DISPATCH", "CANCEL", "UPDATE_SHIPMENT"]),
+  shipmentStatus: z.enum(SHIPMENT_STATUSES).optional(),
+  courierName: z.string().trim().max(120).optional(),
+  trackingNumber: z.string().trim().max(120).optional(),
+  managerNotes: z.string().trim().max(1000).optional(),
 });
+
+async function fetchOrderWithRelations(db: DbClient, orderId: string) {
+  const res = await db.query(
+    `SELECT o.*,
+            row_to_json(l.*) AS "lead",
+            json_build_object('id', a."id", 'name', a."name") AS "agent",
+            CASE WHEN m."id" IS NOT NULL THEN json_build_object('id', m."id", 'name', m."name") ELSE NULL END AS "manager",
+            COALESCE(
+              (SELECT json_agg(oi.*) FROM "OrderItem" oi WHERE oi."orderId" = o."id"),
+              '[]'::json
+            ) AS "items"
+     FROM "Order" o
+     LEFT JOIN "Lead" l ON l."id" = o."leadId"
+     LEFT JOIN "User" a ON a."id" = o."agentId"
+     LEFT JOIN "User" m ON m."id" = o."managerId"
+     WHERE o."id" = $1`,
+    [orderId]
+  );
+  return res.rows[0] ?? null;
+}
 
 export async function PATCH(
   request: Request,
@@ -19,18 +42,30 @@ export async function PATCH(
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
-  const existing = await prisma.order.findUnique({ where: { id } });
+  const existing = await queryOne<{
+    id: string;
+    status: string;
+    courierName: string | null;
+    trackingNumber: string | null;
+    confirmedAt: Date | null;
+    managerNotes: string | null;
+  }>(
+    `SELECT "id", "status", "courierName", "trackingNumber", "confirmedAt", "managerNotes" FROM "Order" WHERE "id" = $1`,
+    [id]
+  );
   if (!existing) {
     return NextResponse.json({ error: "Order not found" }, { status: 404 });
   }
 
-  const json = await request.json();
-  const parsed = orderActionSchema.safeParse(json);
+  const body = await parseJsonBody(request);
+  if (body.errorResponse) return body.errorResponse;
+
+  const parsed = orderActionSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid order action" }, { status: 400 });
   }
 
-  const { action, courierName, trackingNumber, managerNotes } = parsed.data;
+  const { action, shipmentStatus, courierName, trackingNumber, managerNotes } = parsed.data;
   const now = new Date();
 
   if (action === "CONFIRM") {
@@ -40,28 +75,25 @@ export async function PATCH(
         { status: 400 }
       );
     }
-    const order = await prisma.order.update({
-      where: { id },
-      data: {
-        status: "CONFIRMED",
-        managerId: auth.user.userId,
-        confirmedAt: now,
-        managerNotes: managerNotes?.trim() || existing.managerNotes,
-      },
-      include: {
-        lead: true,
-        agent: { select: { id: true, name: true } },
-        manager: { select: { id: true, name: true } },
-        items: true,
-      },
-    });
+    await query(
+      `UPDATE "Order"
+       SET "status" = 'CONFIRMED', "managerId" = $1, "confirmedAt" = $2, "managerNotes" = $3, "updatedAt" = $2
+       WHERE "id" = $4`,
+      [auth.user.userId, now, managerNotes?.trim() || existing.managerNotes, id]
+    );
+    const order = await fetchOrderWithRelations(pool, id);
     return NextResponse.json({ order });
   }
 
   if (action === "DISPATCH") {
-    if (existing.status === "CANCELLED") {
+    if (existing.status === "CANCELLED" || existing.status === "DISPATCHED") {
       return NextResponse.json(
-        { error: "Cannot dispatch a cancelled order." },
+        {
+          error:
+            existing.status === "DISPATCHED"
+              ? "Order has already been dispatched."
+              : "Cannot dispatch a cancelled order.",
+        },
         { status: 400 }
       );
     }
@@ -72,27 +104,31 @@ export async function PATCH(
       );
     }
 
-    const { order, assignedUnassignedCount } = await prisma.$transaction(
+    const { order, assignedUnassignedCount } = await withTransaction(
       async (tx) => {
-        const updated = await tx.order.update({
-          where: { id },
-          data: {
-            status: "DISPATCHED",
-            managerId: auth.user.userId,
-            confirmedAt: existing.confirmedAt ?? now,
-            dispatchedAt: now,
-            courierName: courierName.trim(),
-            trackingNumber: trackingNumber.trim(),
-            managerNotes: managerNotes?.trim() || existing.managerNotes,
-          },
-          include: {
-            lead: true,
-            agent: { select: { id: true, name: true } },
-            manager: { select: { id: true, name: true } },
-            items: true,
-          },
-        });
-
+        await tx.query(
+          `UPDATE "Order"
+           SET "status" = 'DISPATCHED',
+               "managerId" = $1,
+               "confirmedAt" = $2,
+               "dispatchedAt" = $3,
+               "courierName" = $4,
+               "trackingNumber" = $5,
+               "shipmentStatus" = 'IN_TRANSIT',
+               "managerNotes" = $6,
+               "updatedAt" = $3
+           WHERE "id" = $7`,
+          [
+            auth.user.userId,
+            existing.confirmedAt ?? now,
+            now,
+            courierName.trim(),
+            trackingNumber.trim(),
+            managerNotes?.trim() || existing.managerNotes,
+            id,
+          ]
+        );
+        const updated = await fetchOrderWithRelations(tx, id);
         const { assignedCount } = await handleOrderDispatched(tx);
         return { order: updated, assignedUnassignedCount: assignedCount };
       }
@@ -100,20 +136,67 @@ export async function PATCH(
     return NextResponse.json({ order, assignedUnassignedCount });
   }
 
+  if (action === "UPDATE_SHIPMENT") {
+    if (existing.status !== "DISPATCHED") {
+      return NextResponse.json(
+        { error: "Shipment tracking can only be updated for dispatched orders." },
+        { status: 400 }
+      );
+    }
+    if (!shipmentStatus) {
+      return NextResponse.json(
+        { error: "Shipment status (IN_TRANSIT, DELIVERED, or RTO) is required." },
+        { status: 400 }
+      );
+    }
+
+    await query(
+      `UPDATE "Order"
+       SET "shipmentStatus" = $1,
+           "deliveredAt" = CASE WHEN $1 = 'DELIVERED' THEN COALESCE("deliveredAt", $2) ELSE NULL END,
+           "rtoAt" = CASE WHEN $1 = 'RTO' THEN COALESCE("rtoAt", $2) ELSE NULL END,
+           "courierName" = $3,
+           "trackingNumber" = $4,
+           "managerNotes" = $5,
+           "updatedAt" = $2
+       WHERE "id" = $6`,
+      [
+        shipmentStatus,
+        now,
+        courierName?.trim() || existing.courierName,
+        trackingNumber?.trim() || existing.trackingNumber,
+        managerNotes?.trim() || existing.managerNotes,
+        id,
+      ]
+    );
+    const order = await fetchOrderWithRelations(pool, id);
+    return NextResponse.json({ order });
+  }
+
   // CANCEL
-  const order = await prisma.order.update({
-    where: { id },
-    data: {
-      status: "CANCELLED",
-      managerId: auth.user.userId,
-      managerNotes: managerNotes?.trim() || existing.managerNotes,
-    },
-    include: {
-      lead: true,
-      agent: { select: { id: true, name: true } },
-      manager: { select: { id: true, name: true } },
-      items: true,
-    },
+  if (existing.status === "DISPATCHED") {
+    return NextResponse.json(
+      { error: "Cannot cancel an order that has already been dispatched." },
+      { status: 400 }
+    );
+  }
+  if (existing.status === "CANCELLED") {
+    return NextResponse.json(
+      { error: "Order is already cancelled." },
+      { status: 400 }
+    );
+  }
+
+  const { order, assignedUnassignedCount } = await withTransaction(async (tx) => {
+    await tx.query(
+      `UPDATE "Order"
+       SET "status" = 'CANCELLED', "managerId" = $1, "managerNotes" = $2, "updatedAt" = NOW()
+       WHERE "id" = $3`,
+      [auth.user.userId, managerNotes?.trim() || existing.managerNotes, id]
+    );
+    const updated = await fetchOrderWithRelations(tx, id);
+    const { assignedCount } = await handleOrderDispatched(tx);
+    return { order: updated, assignedUnassignedCount: assignedCount };
   });
-  return NextResponse.json({ order });
+  return NextResponse.json({ order, assignedUnassignedCount });
 }

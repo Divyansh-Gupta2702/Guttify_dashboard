@@ -1,15 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockPrisma } = vi.hoisted(() => ({
-  mockPrisma: {
-    gmailConnection: {
-      findUnique: vi.fn(),
-    },
-  },
+const { mockQueryOne } = vi.hoisted(() => ({
+  mockQueryOne: vi.fn(),
 }));
 
-vi.mock("./prisma", () => ({
-  prisma: mockPrisma,
+vi.mock("./db", () => ({
+  generateId: vi.fn(() => "mock-id"),
+  query: vi.fn(),
+  queryOne: mockQueryOne,
+  withTransaction: vi.fn(),
 }));
 
 import { getEnvGmailImapConfig, resolveGmailConnection } from "./gmail";
@@ -24,7 +23,7 @@ describe("Gmail env configuration", () => {
     delete process.env.GMAIL_IMAP_HOST;
     delete process.env.GMAIL_IMAP_PORT;
     delete process.env.GMAIL_DEFAULT_QUERY;
-    mockPrisma.gmailConnection.findUnique.mockResolvedValue(null);
+    mockQueryOne.mockResolvedValue(null);
   });
 
   it("ignores placeholder env values from .env.example", () => {
@@ -50,7 +49,7 @@ describe("Gmail env configuration", () => {
   it("preserves lastImapUid when DB row matches .env mailbox", async () => {
     process.env.GMAIL_IMAP_EMAIL = "leads@company.com";
     process.env.GMAIL_IMAP_APP_PASSWORD = "abcdefghijklmnop";
-    mockPrisma.gmailConnection.findUnique.mockResolvedValue({
+    mockQueryOne.mockResolvedValue({
       id: 1,
       authMethod: "IMAP",
       emailAddress: "leads@company.com",
@@ -73,7 +72,7 @@ describe("Gmail env configuration", () => {
   });
 
   it("falls back to DB settings when .env IMAP is not set", async () => {
-    mockPrisma.gmailConnection.findUnique.mockResolvedValue({
+    mockQueryOne.mockResolvedValue({
       id: 1,
       authMethod: "OAUTH2",
       emailAddress: "oauth@company.com",

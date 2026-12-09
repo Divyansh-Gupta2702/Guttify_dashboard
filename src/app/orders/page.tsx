@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
 import { PlaceOrderForm, PlaceOrderPayload } from "@/components/PlaceOrderForm";
-import { OrderStatusBadge } from "@/components/StatusBadge";
+import { OrderStatusBadge, ShipmentStatusBadge } from "@/components/StatusBadge";
 import { ORDER_STATUS_LABELS, ORDER_STATUSES } from "@/lib/constants";
 
 interface OrderRecord {
@@ -28,6 +28,7 @@ interface OrderRecord {
   status: string;
   courierName: string | null;
   trackingNumber: string | null;
+  shipmentStatus: string | null;
   managerNotes: string | null;
   confirmedAt: string | null;
   dispatchedAt: string | null;
@@ -83,8 +84,30 @@ function OrdersContent({ user }: { user: ClientUser }) {
   const [dispatchOrder, setDispatchOrder] = useState<OrderRecord | null>(null);
   const [courierName, setCourierName] = useState("BlueDart Express");
   const [trackingNumber, setTrackingNumber] = useState("");
+
+  async function handleUpdateShipment(
+    orderId: string,
+    shipmentStatus: "IN_TRANSIT" | "DELIVERED" | "RTO"
+  ) {
+    setBusy(true);
+    setToast(null);
+    const res = await fetch(`/api/orders/${orderId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "UPDATE_SHIPMENT", shipmentStatus }),
+    });
+    const data = await res.json();
+    setBusy(false);
+    if (!res.ok) {
+      setToast(data.error || "Failed to update shipment status");
+      return;
+    }
+    setToast(`Shipment marked as ${shipmentStatus.replace("_", " ")}.`);
+    await loadOrders();
+  }
   const [managerNotes, setManagerNotes] = useState("");
   const [busy, setBusy] = useState(false);
+  const [shipmentFilter, setShipmentFilter] = useState<string>("ALL");
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -92,6 +115,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
     params.set("page", String(page));
     params.set("pageSize", "50");
     if (statusFilter !== "ALL") params.set("status", statusFilter);
+    if (shipmentFilter !== "ALL") params.set("shipmentStatus", shipmentFilter);
     const res = await fetch(`/api/orders?${params.toString()}`);
     if (res.ok) {
       const json = await res.json();
@@ -100,7 +124,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
       setTotalOrders(json.total ?? json.orders.length);
     }
     setLoading(false);
-  }, [statusFilter, page]);
+  }, [statusFilter, shipmentFilter, page]);
 
   useEffect(() => {
     loadOrders();
@@ -123,6 +147,9 @@ function OrdersContent({ user }: { user: ClientUser }) {
           : "Order cancelled."
       );
       await loadOrders();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      setToast(json.error || "Order action failed.");
     }
     setBusy(false);
   }
@@ -228,6 +255,9 @@ function OrdersContent({ user }: { user: ClientUser }) {
           : "Order dispatched! Dashboard conversion rates updated."
       );
       await loadOrders();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      setToast(json.error || "Failed to dispatch order.");
     }
     setBusy(false);
   }
@@ -298,6 +328,36 @@ function OrdersContent({ user }: { user: ClientUser }) {
         ))}
       </div>
 
+      {/* Shipment Status Filter */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Logistics:
+        </span>
+        {(
+          [
+            { key: "ALL", label: "All Shipments" },
+            { key: "IN_TRANSIT", label: "In Transit" },
+            { key: "DELIVERED", label: "Delivered" },
+            { key: "RTO", label: "RTO" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.key}
+            onClick={() => {
+              setShipmentFilter(item.key);
+              setPage(1);
+            }}
+            className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
+              shipmentFilter === item.key
+                ? "bg-slate-900 text-white"
+                : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
       {/* Orders List */}
       <div className="grid gap-4">
         {orders.map((order) => (
@@ -358,8 +418,11 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   Submitted: {new Date(order.createdAt).toLocaleString()}
                 </span>
                 {order.courierName && (
-                  <span className="font-medium text-emerald-700">
-                    {order.courierName} • Tracking: {order.trackingNumber}
+                  <span className="inline-flex flex-wrap items-center gap-2 font-medium text-emerald-700">
+                    <span>
+                      {order.courierName} • Tracking: {order.trackingNumber}
+                    </span>
+                    <ShipmentStatusBadge status={order.shipmentStatus} />
                   </span>
                 )}
               </div>
@@ -412,9 +475,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                       disabled={busy}
                       onClick={() => {
                         setDispatchOrder(order);
-                        setTrackingNumber(
-                          `TRK${Math.floor(100000 + Math.random() * 900000)}`
-                        );
+                        setTrackingNumber("");
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                     >
@@ -433,8 +494,30 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   )}
 
                   {order.status === "DISPATCHED" && (
-                    <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
-                      <PackageCheck className="h-4 w-4" /> Dispatched
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(["IN_TRANSIT", "DELIVERED", "RTO"] as const).map((st) => {
+                        const active = order.shipmentStatus === st;
+                        const label =
+                          st === "IN_TRANSIT"
+                            ? "In Transit"
+                            : st === "DELIVERED"
+                              ? "Delivered"
+                              : "RTO";
+                        return (
+                          <button
+                            key={st}
+                            onClick={() => handleUpdateShipment(order.id, st)}
+                            disabled={busy || active}
+                            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-60 ${
+                              active
+                                ? "border-indigo-600 bg-indigo-50 text-indigo-700"
+                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </>

@@ -1,13 +1,18 @@
 import { NextResponse } from "next/server";
+import { timingSafeEqualStrings } from "@/lib/crypto";
 import { resolveGmailConnection, syncGmailLeads } from "@/lib/gmail";
+import { expireOfflineAgents } from "@/lib/presence";
+import { pool } from "@/lib/db";
 
 export async function POST(request: Request) {
-  const expectedSecret = process.env.INTERNAL_CRON_SECRET;
-  const providedSecret = request.headers.get("x-internal-cron-secret");
+  const expectedSecret = process.env.INTERNAL_CRON_SECRET || "";
+  const providedSecret = request.headers.get("x-internal-cron-secret") || "";
 
-  if (!expectedSecret || providedSecret !== expectedSecret) {
+  if (!expectedSecret || !timingSafeEqualStrings(providedSecret, expectedSecret)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  await expireOfflineAgents(pool);
 
   const conn = await resolveGmailConnection();
   if (!conn) {
@@ -28,6 +33,6 @@ export async function POST(request: Request) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Background Gmail sync failed.";
-    return NextResponse.json({ skipped: true, error: message }, { status: 200 });
+    return NextResponse.json({ skipped: true, error: message }, { status: 500 });
   }
 }

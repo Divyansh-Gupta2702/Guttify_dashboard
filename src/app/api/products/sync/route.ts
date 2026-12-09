@@ -1,10 +1,21 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth";
 import { syncLifechartCatalog } from "@/lib/products";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST() {
   const auth = await requireSession();
   if (auth.errorResponse) return auth.errorResponse;
+
+  const limit = checkRateLimit("products:sync:global", 2, 60 * 1000);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      {
+        error: `Product catalog was just synced. Try again in ${limit.retryAfterSeconds} seconds.`,
+      },
+      { status: 429 }
+    );
+  }
 
   try {
     const result = await syncLifechartCatalog();

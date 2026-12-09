@@ -2,14 +2,22 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { signSessionToken, verifyPassword } from "@/lib/auth";
 import { SESSION_COOKIE_NAME, UserRole } from "@/lib/constants";
-import { getClientIpFromRequest, normalizeIp } from "@/lib/ip";
-import { prisma } from "@/lib/prisma";
+import { distributeUnassignedLeads } from "@/lib/distribution";
+import { parseJsonBody } from "@/lib/http";
+import {
+  getClientIpFromRequest,
+  isHttpsRequest,
+  normalizeIp,
+} from "@/lib/ip";
+import { queryOne, withTransaction } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const loginSchema = z
   .object({
-    identifier: z.string().trim().min(1).optional(),
-    email: z.string().trim().min(1).optional(),
-    password: z.string().min(1),
+    identifier: z.string().trim().min(1).max(254).optional(),
+    email: z.string().trim().min(1).max(254).optional(),
+    password: z.string().min(1).max(128),
+    rememberMe: z.boolean().optional(),
   })
   .refine((v) => Boolean(v.identifier || v.email), {
     message: "Email or IP address is required.",
@@ -17,8 +25,21 @@ const loginSchema = z
 
 export async function POST(request: Request) {
   try {
-    const json = await request.json();
-    const parsed = loginSchema.safeParse(json);
+    const clientIp = getClientIpFromRequest(request);
+    const ipLimit = checkRateLimit(`login:ip:${clientIp}`, 20, 15 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many sign-in attempts. Try again in ${ipLimit.retryAfterSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
+
+    const body = await parseJsonBody(request);
+    if (body.errorResponse) return body.errorResponse;
+
+    const parsed = loginSchema.safeParse(body.data);
     if (!parsed.success) {
       return NextResponse.json(
         { error: "Email or IP address and password are required." },
@@ -26,16 +47,60 @@ export async function POST(request: Request) {
       );
     }
 
-    const rawIdentifier = (parsed.data.identifier ?? parsed.data.email ?? "").trim();
-    const clientIp = getClientIpFromRequest(request);
+    const rawIdentifier = (
+      parsed.data.identifier ??
+      parsed.data.email ??
+      ""
+    ).trim();
+
+    const identKey = rawIdentifier.toLowerCase();
+    const idLimit = checkRateLimit(
+      `login:id:${identKey}`,
+      10,
+      15 * 60 * 1000
+    );
+    if (!idLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many failed sign-in attempts for this account. Try again in ${idLimit.retryAfterSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
 
     const user = rawIdentifier.includes("@")
-      ? await prisma.user.findUnique({
-          where: { email: rawIdentifier.toLowerCase() },
-        })
-      : await prisma.user.findUnique({
-          where: { registeredIp: normalizeIp(rawIdentifier) },
-        });
+      ? await queryOne<{
+          id: string;
+          name: string;
+          email: string | null;
+          registeredIp: string | null;
+          passwordHash: string;
+          role: string;
+          approvalStatus: string;
+          isActive: boolean;
+          pausedByManager: boolean;
+          tokenVersion: number;
+        }>(
+          `SELECT "id", "name", "email", "registeredIp", "passwordHash", "role", "approvalStatus", "isActive", "pausedByManager", "tokenVersion"
+           FROM "User" WHERE "email" = $1`,
+          [rawIdentifier.toLowerCase()]
+        )
+      : await queryOne<{
+          id: string;
+          name: string;
+          email: string | null;
+          registeredIp: string | null;
+          passwordHash: string;
+          role: string;
+          approvalStatus: string;
+          isActive: boolean;
+          pausedByManager: boolean;
+          tokenVersion: number;
+        }>(
+          `SELECT "id", "name", "email", "registeredIp", "passwordHash", "role", "approvalStatus", "isActive", "pausedByManager", "tokenVersion"
+           FROM "User" WHERE "registeredIp" = $1`,
+          [normalizeIp(rawIdentifier)]
+        );
 
     if (!user) {
       return NextResponse.json(
@@ -69,40 +134,64 @@ export async function POST(request: Request) {
       );
     }
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginIp: clientIp },
+    const now = new Date();
+    const shouldActivateAgent =
+      user.role === "AGENT" && !user.pausedByManager;
+
+    const updatedUser = await withTransaction(async (tx) => {
+      const updatedRes = await tx.query<{
+        id: string;
+        name: string;
+        email: string | null;
+        registeredIp: string | null;
+        role: string;
+        isActive: boolean;
+        pausedByManager: boolean;
+      }>(
+        user.role === "AGENT"
+          ? `UPDATE "User"
+             SET "lastLoginIp" = $1, "lastSeenAt" = $2, "isActive" = $3, "updatedAt" = $2
+             WHERE "id" = $4
+             RETURNING "id", "name", "email", "registeredIp", "role", "isActive", "pausedByManager"`
+          : `UPDATE "User"
+             SET "lastLoginIp" = $1, "updatedAt" = $2
+             WHERE "id" = $3
+             RETURNING "id", "name", "email", "registeredIp", "role", "isActive", "pausedByManager"`,
+        user.role === "AGENT"
+          ? [clientIp, now, shouldActivateAgent, user.id]
+          : [clientIp, now, user.id]
+      );
+
+      if (shouldActivateAgent && !user.isActive) {
+        await distributeUnassignedLeads(tx);
+      }
+
+      return updatedRes.rows[0];
     });
 
-    const token = await signSessionToken({
-      userId: user.id,
-      role: user.role as UserRole,
-      email: user.email,
-      registeredIp: user.registeredIp,
-      name: user.name,
-    });
-
-    const response = NextResponse.json({
-      user: {
-        id: user.id,
-        name: user.name,
+    const rememberMe = Boolean(parsed.data.rememberMe);
+    const token = await signSessionToken(
+      {
+        userId: user.id,
+        role: user.role as UserRole,
         email: user.email,
         registeredIp: user.registeredIp,
-        role: user.role,
-        isActive: user.isActive,
+        name: user.name,
+        tokenVersion: user.tokenVersion,
       },
-    });
+      rememberMe ? "30d" : "1d"
+    );
 
-    const isHttps =
-      request.url.startsWith("https://") ||
-      request.headers.get("x-forwarded-proto") === "https";
+    const response = NextResponse.json({
+      user: updatedUser,
+    });
 
     response.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
-      sameSite: "lax",
-      secure: isHttps,
+      sameSite: "strict",
+      secure: isHttpsRequest(request),
       path: "/",
-      maxAge: 60 * 60 * 24 * 7,
+      ...(rememberMe ? { maxAge: 60 * 60 * 24 * 30 } : {}),
     });
 
     return response;

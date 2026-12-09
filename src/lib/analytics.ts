@@ -1,10 +1,13 @@
-import { prisma } from "./prisma";
+import { pool, query } from "./db";
+import { expireOfflineAgents, isAgentOnline } from "./presence";
 
 export interface AgentPerformanceMetric {
   agentId: string;
   agentName: string;
   email: string;
   isActive: boolean;
+  pausedByManager?: boolean;
+  isOnline?: boolean;
   leadsAllowed: number | null;
   leadsDistributed: number;
   activeLeadsCount: number;
@@ -12,6 +15,9 @@ export interface AgentPerformanceMetric {
   ordersSubmitted: number;
   ordersConfirmed: number;
   ordersDispatched: number;
+  ordersDelivered: number;
+  ordersRto: number;
+  deliveryRate: number;
   conversionRate: number;
   dispatchedRevenue: number;
   dailyInTransitAmount: number;
@@ -24,6 +30,7 @@ export interface DashboardAnalytics {
     totalLeadsCame: number;
     totalLeadsDistributed: number;
     unassignedLeads: number;
+    wrongNumberLeads: number;
     ordersPendingConfirmation: number;
     ordersConfirmed: number;
     ordersDispatched: number;
@@ -31,6 +38,14 @@ export interface DashboardAnalytics {
     overallConversionRate: number;
     dispatchedRevenue: number;
     dailyInTransitAmount: number;
+    shipmentsInTransit: number;
+    inTransitRevenue: number;
+    shipmentsDelivered: number;
+    deliveredRevenue: number;
+    shipmentsRto: number;
+    rtoRevenue: number;
+    rtoRate: number;
+    stuckInTransitCount: number;
   };
   agentMetrics: AgentPerformanceMetric[];
   statusBreakdown: Array<{ status: string; count: number }>;
@@ -39,6 +54,8 @@ export interface DashboardAnalytics {
     leadsCame: number;
     leadsDistributed: number;
     ordersDispatched: number;
+    ordersDelivered: number;
+    ordersRto: number;
   }>;
   recentSyncLogs: Array<{
     id: string;
@@ -61,28 +78,43 @@ function roundPct(numerator: number, denominator: number): number {
   return Number(((numerator / denominator) * 100).toFixed(1));
 }
 
+function toLocalDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export async function getDashboardAnalytics(
   filter: AnalyticsFilter = {}
 ): Promise<DashboardAnalytics> {
-  const leadDateWhere =
-    filter.from || filter.to
-      ? {
-          receivedAt: {
-            ...(filter.from ? { gte: filter.from } : {}),
-            ...(filter.to ? { lte: filter.to } : {}),
-          },
-        }
-      : {};
+  await expireOfflineAgents(pool);
 
-  const orderDateWhere =
-    filter.from || filter.to
-      ? {
-          createdAt: {
-            ...(filter.from ? { gte: filter.from } : {}),
-            ...(filter.to ? { lte: filter.to } : {}),
-          },
-        }
-      : {};
+  const leadConditions: string[] = [];
+  const leadParams: unknown[] = [];
+  if (filter.from) {
+    leadParams.push(filter.from);
+    leadConditions.push(`l."receivedAt" >= $${leadParams.length}`);
+  }
+  if (filter.to) {
+    leadParams.push(filter.to);
+    leadConditions.push(`l."receivedAt" <= $${leadParams.length}`);
+  }
+  const leadWhereSql =
+    leadConditions.length > 0 ? `WHERE ${leadConditions.join(" AND ")}` : "";
+
+  const orderConditions: string[] = [];
+  const orderParams: unknown[] = [];
+  if (filter.from) {
+    orderParams.push(filter.from);
+    orderConditions.push(`"createdAt" >= $${orderParams.length}`);
+  }
+  if (filter.to) {
+    orderParams.push(filter.to);
+    orderConditions.push(`"createdAt" <= $${orderParams.length}`);
+  }
+  const orderWhereSql =
+    orderConditions.length > 0 ? `WHERE ${orderConditions.join(" AND ")}` : "";
 
   const now = new Date();
   const startOfToday = new Date(
@@ -100,131 +132,297 @@ export async function getDashboardAnalytics(
     999
   );
 
-  const [leads, orders, todayDispatchedOrders, agents, recentSyncLogs] =
+  const [leadsRes, ordersRes, todayDispatchedRes, agentsRes, syncLogsRes] =
     await Promise.all([
-      prisma.lead.findMany({
-        where: leadDateWhere,
-        select: {
-          id: true,
-          status: true,
-          assignedAgentId: true,
-          receivedAt: true,
-        },
-      }),
-      prisma.order.findMany({
-        where: orderDateWhere,
-        select: {
-          id: true,
-          agentId: true,
-          status: true,
-          totalAmount: true,
-          dispatchedAt: true,
-          createdAt: true,
-        },
-      }),
+      query<{
+        id: string;
+        status: string;
+        assignedAgentId: string | null;
+        receivedAt: Date;
+        orderStatus: string | null;
+      }>(
+        `SELECT l."id", l."status", l."assignedAgentId", l."receivedAt", o."status" AS "orderStatus"
+         FROM "Lead" l
+         LEFT JOIN "Order" o ON o."leadId" = l."id"
+         ${leadWhereSql}`,
+        leadParams
+      ),
+      query<{
+        id: string;
+        agentId: string;
+        status: string;
+        shipmentStatus: string | null;
+        totalAmount: number;
+        dispatchedAt: Date | null;
+        createdAt: Date;
+      }>(
+        `SELECT "id", "agentId", "status", "shipmentStatus", "totalAmount", "dispatchedAt", "createdAt"
+         FROM "Order"
+         ${orderWhereSql}`,
+        orderParams
+      ),
       // Always compute each agent's daily in-transit (dispatched today) value
       // regardless of the dashboard's top date filter.
-      prisma.order.findMany({
-        where: {
-          status: "DISPATCHED",
-          OR: [
-            { dispatchedAt: { gte: startOfToday, lte: endOfToday } },
-            {
-              dispatchedAt: null,
-              createdAt: { gte: startOfToday, lte: endOfToday },
-            },
-          ],
-        },
-        select: {
-          id: true,
-          agentId: true,
-          totalAmount: true,
-        },
-      }),
-      prisma.user.findMany({
-        where: { role: "AGENT", approvalStatus: "APPROVED" },
-        orderBy: [{ isActive: "desc" }, { name: "asc" }],
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          registeredIp: true,
-          isActive: true,
-          leadsAllowed: true,
-          dailyTargetAmount: true,
-        },
-      }),
-      prisma.syncLog.findMany({
-        orderBy: { createdAt: "desc" },
-        take: 6,
-      }),
+      query<{
+        id: string;
+        agentId: string;
+        totalAmount: number;
+      }>(
+        `SELECT "id", "agentId", "totalAmount"
+         FROM "Order"
+         WHERE "status" = 'DISPATCHED'
+           AND (
+             ("dispatchedAt" >= $1 AND "dispatchedAt" <= $2)
+             OR ("dispatchedAt" IS NULL AND "createdAt" >= $1 AND "createdAt" <= $2)
+           )`,
+        [startOfToday, endOfToday]
+      ),
+      query<{
+        id: string;
+        name: string;
+        email: string | null;
+        registeredIp: string | null;
+        isActive: boolean;
+        pausedByManager: boolean;
+        lastSeenAt: Date | null;
+        leadsAllowed: number | null;
+        dailyTargetAmount: number;
+      }>(
+        `SELECT "id", "name", "email", "registeredIp", "isActive", "pausedByManager", "lastSeenAt", "leadsAllowed", "dailyTargetAmount"
+         FROM "User"
+         WHERE "role" = 'AGENT' AND "approvalStatus" = 'APPROVED'
+         ORDER BY "isActive" DESC, "name" ASC`
+      ),
+      query<{
+        id: string;
+        triggeredBy: string;
+        messagesScanned: number;
+        leadsCreated: number;
+        duplicatesSkipped: number;
+        errors: string | null;
+        createdAt: Date;
+      }>(
+        `SELECT "id", "triggeredBy", "messagesScanned", "leadsCreated", "duplicatesSkipped", "errors", "createdAt"
+         FROM "SyncLog"
+         ORDER BY "createdAt" DESC
+         LIMIT 6`
+      ),
     ]);
 
-  const totalLeadsCame = leads.length;
-  const totalLeadsDistributed = leads.filter(
-    (l) => l.assignedAgentId !== null && l.status !== "WRONG_NUMBER"
-  ).length;
-  const unassignedLeads = leads.filter(
-    (l) => l.assignedAgentId === null && l.status !== "WRONG_NUMBER"
-  ).length;
+  const leads = leadsRes.rows.map((l) => ({
+    id: l.id,
+    status: l.status,
+    assignedAgentId: l.assignedAgentId,
+    receivedAt: l.receivedAt,
+    order: l.orderStatus ? { status: l.orderStatus } : null,
+  }));
+  const orders = ordersRes.rows;
+  const todayDispatchedOrders = todayDispatchedRes.rows;
+  const agents = agentsRes.rows;
+  const recentSyncLogs = syncLogsRes.rows;
 
-  const ordersPendingConfirmation = orders.filter(
-    (o) => o.status === "PENDING_CONFIRMATION"
-  ).length;
-  const ordersConfirmed = orders.filter((o) => o.status === "CONFIRMED").length;
-  const dispatchedOrders = orders.filter((o) => o.status === "DISPATCHED");
-  const ordersDispatched = dispatchedOrders.length;
-  const ordersCancelled = orders.filter((o) => o.status === "CANCELLED").length;
-  const dispatchedRevenue = dispatchedOrders.reduce(
-    (sum, o) => sum + o.totalAmount,
-    0
-  );
-  const dailyInTransitAmountTotal = todayDispatchedOrders.reduce(
-    (sum, o) => sum + o.totalAmount,
-    0
-  );
+  // Single-pass aggregation across leads, orders, and today's dispatched orders
+  const totalLeadsCame = leads.length;
+  let totalLeadsDistributed = 0;
+  let unassignedLeads = 0;
+  let wrongNumberLeads = 0;
+
+  const statusMap = new Map<string, number>();
+  const agentLeadStats = new Map<
+    string,
+    {
+      distributed: number;
+      contacted: number;
+      activeFromOrderRelation: number;
+      hasOrderRelation: boolean;
+    }
+  >();
+
+  // Daily trend (last 7 local days up to `to` or today)
+  const anchor = filter.to ? new Date(filter.to) : new Date();
+  const dailyTrendMap = new Map<
+    string,
+    {
+      date: string;
+      leadsCame: number;
+      leadsDistributed: number;
+      ordersDispatched: number;
+      ordersDelivered: number;
+      ordersRto: number;
+    }
+  >();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(anchor);
+    d.setDate(d.getDate() - i);
+    const key = toLocalDateKey(d);
+    dailyTrendMap.set(key, {
+      date: key,
+      leadsCame: 0,
+      leadsDistributed: 0,
+      ordersDispatched: 0,
+      ordersDelivered: 0,
+      ordersRto: 0,
+    });
+  }
+
+  for (const lead of leads) {
+    statusMap.set(lead.status, (statusMap.get(lead.status) ?? 0) + 1);
+
+    const isWrong = lead.status === "WRONG_NUMBER";
+    if (isWrong) {
+      wrongNumberLeads += 1;
+    } else if (lead.assignedAgentId !== null) {
+      totalLeadsDistributed += 1;
+      let stats = agentLeadStats.get(lead.assignedAgentId);
+      if (!stats) {
+        stats = {
+          distributed: 0,
+          contacted: 0,
+          activeFromOrderRelation: 0,
+          hasOrderRelation: false,
+        };
+        agentLeadStats.set(lead.assignedAgentId, stats);
+      }
+      stats.distributed += 1;
+      if (!["NEW", "ASSIGNED"].includes(lead.status)) {
+        stats.contacted += 1;
+      }
+      if (lead.order !== undefined) {
+        stats.hasOrderRelation = true;
+        if (lead.order?.status !== "DISPATCHED") {
+          stats.activeFromOrderRelation += 1;
+        }
+      }
+    } else {
+      unassignedLeads += 1;
+    }
+
+    const dayKey = toLocalDateKey(lead.receivedAt);
+    const bucket = dailyTrendMap.get(dayKey);
+    if (bucket) {
+      bucket.leadsCame += 1;
+      if (lead.assignedAgentId && !isWrong) {
+        bucket.leadsDistributed += 1;
+      }
+    }
+  }
+
+  let ordersPendingConfirmation = 0;
+  let ordersConfirmed = 0;
+  let ordersDispatched = 0;
+  let ordersCancelled = 0;
+  let dispatchedRevenue = 0;
+  let shipmentsInTransit = 0;
+  let inTransitRevenue = 0;
+  let shipmentsDelivered = 0;
+  let deliveredRevenue = 0;
+  let shipmentsRto = 0;
+  let rtoRevenue = 0;
+  let stuckInTransitCount = 0;
+  const fiveDaysAgoMs = Date.now() - 5 * 24 * 60 * 60 * 1000;
+
+  const agentOrderStats = new Map<
+    string,
+    {
+      submitted: number;
+      confirmedOrDispatched: number;
+      dispatched: number;
+      delivered: number;
+      rto: number;
+      revenue: number;
+    }
+  >();
+
+  for (const order of orders) {
+    let agStats = agentOrderStats.get(order.agentId);
+    if (!agStats) {
+      agStats = {
+        submitted: 0,
+        confirmedOrDispatched: 0,
+        dispatched: 0,
+        delivered: 0,
+        rto: 0,
+        revenue: 0,
+      };
+      agentOrderStats.set(order.agentId, agStats);
+    }
+    agStats.submitted += 1;
+
+    if (order.status === "PENDING_CONFIRMATION") {
+      ordersPendingConfirmation += 1;
+    } else if (order.status === "CONFIRMED") {
+      ordersConfirmed += 1;
+      agStats.confirmedOrDispatched += 1;
+    } else if (order.status === "DISPATCHED") {
+      ordersDispatched += 1;
+      dispatchedRevenue += order.totalAmount;
+      agStats.confirmedOrDispatched += 1;
+      agStats.dispatched += 1;
+      agStats.revenue += order.totalAmount;
+
+      const dt = order.dispatchedAt ?? order.createdAt;
+      const dayKey = toLocalDateKey(dt);
+      const bucket = dailyTrendMap.get(dayKey);
+      if (bucket) {
+        bucket.ordersDispatched += 1;
+      }
+
+      const shipStatus = order.shipmentStatus ?? "IN_TRANSIT";
+      if (shipStatus === "DELIVERED") {
+        shipmentsDelivered += 1;
+        deliveredRevenue += order.totalAmount;
+        agStats.delivered += 1;
+        if (bucket) bucket.ordersDelivered += 1;
+      } else if (shipStatus === "RTO") {
+        shipmentsRto += 1;
+        rtoRevenue += order.totalAmount;
+        agStats.rto += 1;
+        if (bucket) bucket.ordersRto += 1;
+      } else {
+        shipmentsInTransit += 1;
+        inTransitRevenue += order.totalAmount;
+        if (dt.getTime() < fiveDaysAgoMs) {
+          stuckInTransitCount += 1;
+        }
+      }
+    } else if (order.status === "CANCELLED") {
+      ordersCancelled += 1;
+    }
+  }
+
+  let dailyInTransitAmountTotal = 0;
+  const agentDailyInTransitMap = new Map<string, number>();
+  for (const ord of todayDispatchedOrders) {
+    dailyInTransitAmountTotal += ord.totalAmount;
+    agentDailyInTransitMap.set(
+      ord.agentId,
+      (agentDailyInTransitMap.get(ord.agentId) ?? 0) + ord.totalAmount
+    );
+  }
 
   const overallConversionRate = roundPct(
     ordersDispatched,
     totalLeadsDistributed
   );
 
-  // Status breakdown
-  const statusMap = new Map<string, number>();
-  for (const lead of leads) {
-    statusMap.set(lead.status, (statusMap.get(lead.status) ?? 0) + 1);
-  }
   const statusBreakdown = Array.from(statusMap.entries()).map(
     ([status, count]) => ({ status, count })
   );
 
-  // Per-agent metrics (WRONG_NUMBER leads are subtracted from distributed leads & conversion rate)
   const agentMetrics: AgentPerformanceMetric[] = agents.map((agent) => {
-    const agentLeads = leads.filter(
-      (l) => l.assignedAgentId === agent.id && l.status !== "WRONG_NUMBER"
-    );
-    const agentOrders = orders.filter((o) => o.agentId === agent.id);
-    const leadsDistributed = agentLeads.length;
-    const leadsContacted = agentLeads.filter(
-      (l) => !["NEW", "ASSIGNED"].includes(l.status)
-    ).length;
-    const ordersSubmitted = agentOrders.length;
-    const confirmedCount = agentOrders.filter(
-      (o) => o.status === "CONFIRMED" || o.status === "DISPATCHED"
-    ).length;
-    const agentDispatched = agentOrders.filter(
-      (o) => o.status === "DISPATCHED"
-    );
-    const agentDispatchedCount = agentDispatched.length;
-    const activeLeadsCount = Math.max(0, leadsDistributed - agentDispatchedCount);
-    const agentRevenue = agentDispatched.reduce(
-      (sum, o) => sum + o.totalAmount,
-      0
-    );
+    const lStats = agentLeadStats.get(agent.id);
+    const oStats = agentOrderStats.get(agent.id);
+    const leadsDistributed = lStats?.distributed ?? 0;
+    const leadsContacted = lStats?.contacted ?? 0;
+    const ordersSubmitted = oStats?.submitted ?? 0;
+    const confirmedCount = oStats?.confirmedOrDispatched ?? 0;
+    const agentDispatchedCount = oStats?.dispatched ?? 0;
+    const activeLeadsCount = lStats?.hasOrderRelation
+      ? lStats.activeFromOrderRelation
+      : Math.max(0, leadsDistributed - agentDispatchedCount);
+    const agentRevenue = oStats?.revenue ?? 0;
 
-    const agentDailyInTransit = todayDispatchedOrders
-      .filter((o) => o.agentId === agent.id)
-      .reduce((sum, o) => sum + o.totalAmount, 0);
+    const agentDailyInTransit = agentDailyInTransitMap.get(agent.id) ?? 0;
     const dailyTargetAmount = agent.dailyTargetAmount ?? 5000;
     const dailyTargetHit =
       dailyTargetAmount > 0 && agentDailyInTransit >= dailyTargetAmount;
@@ -236,6 +434,8 @@ export async function getDashboardAnalytics(
         agent.email ??
         (agent.registeredIp ? `IP: ${agent.registeredIp}` : "Agent"),
       isActive: agent.isActive,
+      pausedByManager: agent.pausedByManager ?? false,
+      isOnline: isAgentOnline(agent.lastSeenAt),
       leadsAllowed: agent.leadsAllowed ?? null,
       leadsDistributed,
       activeLeadsCount,
@@ -243,6 +443,12 @@ export async function getDashboardAnalytics(
       ordersSubmitted,
       ordersConfirmed: confirmedCount,
       ordersDispatched: agentDispatchedCount,
+      ordersDelivered: oStats?.delivered ?? 0,
+      ordersRto: oStats?.rto ?? 0,
+      deliveryRate: roundPct(
+        oStats?.delivered ?? 0,
+        (oStats?.delivered ?? 0) + (oStats?.rto ?? 0)
+      ),
       conversionRate: roundPct(agentDispatchedCount, leadsDistributed),
       dispatchedRevenue: agentRevenue,
       dailyInTransitAmount: agentDailyInTransit,
@@ -251,54 +457,12 @@ export async function getDashboardAnalytics(
     };
   });
 
-  // Daily trend (last 7 days up to `to` or today)
-  const anchor = filter.to ? new Date(filter.to) : new Date();
-  const dailyTrendMap = new Map<
-    string,
-    {
-      date: string;
-      leadsCame: number;
-      leadsDistributed: number;
-      ordersDispatched: number;
-    }
-  >();
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(anchor);
-    d.setDate(d.getDate() - i);
-    const key = d.toISOString().slice(0, 10);
-    dailyTrendMap.set(key, {
-      date: key,
-      leadsCame: 0,
-      leadsDistributed: 0,
-      ordersDispatched: 0,
-    });
-  }
-
-  for (const lead of leads) {
-    const key = lead.receivedAt.toISOString().slice(0, 10);
-    const bucket = dailyTrendMap.get(key);
-    if (bucket) {
-      bucket.leadsCame += 1;
-      if (lead.assignedAgentId && lead.status !== "WRONG_NUMBER") {
-        bucket.leadsDistributed += 1;
-      }
-    }
-  }
-
-  for (const order of dispatchedOrders) {
-    const dt = order.dispatchedAt ?? order.createdAt;
-    const key = dt.toISOString().slice(0, 10);
-    const bucket = dailyTrendMap.get(key);
-    if (bucket) {
-      bucket.ordersDispatched += 1;
-    }
-  }
-
   return {
     summary: {
       totalLeadsCame,
       totalLeadsDistributed,
       unassignedLeads,
+      wrongNumberLeads,
       ordersPendingConfirmation,
       ordersConfirmed,
       ordersDispatched,
@@ -306,6 +470,14 @@ export async function getDashboardAnalytics(
       overallConversionRate,
       dispatchedRevenue,
       dailyInTransitAmount: dailyInTransitAmountTotal,
+      shipmentsInTransit,
+      inTransitRevenue,
+      shipmentsDelivered,
+      deliveredRevenue,
+      shipmentsRto,
+      rtoRevenue,
+      rtoRate: roundPct(shipmentsRto, shipmentsDelivered + shipmentsRto),
+      stuckInTransitCount,
     },
     agentMetrics,
     statusBreakdown,

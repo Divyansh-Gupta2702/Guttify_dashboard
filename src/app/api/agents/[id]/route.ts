@@ -2,15 +2,21 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword, requireSession } from "@/lib/auth";
 import { distributeUnassignedLeads } from "@/lib/distribution";
-import { prisma } from "@/lib/prisma";
+import { parseJsonBody } from "@/lib/http";
+import { isAgentOnline } from "@/lib/presence";
+import { query, queryOne, withTransaction } from "@/lib/db";
 
 const patchAgentSchema = z.object({
   isActive: z.boolean().optional(),
-  name: z.string().min(2).optional(),
+  name: z.string().trim().min(2).max(100).optional(),
   approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
-  leadsAllowed: z.number().int().min(0).nullable().optional(),
-  dailyTargetAmount: z.number().min(0).optional(),
-  password: z.string().min(6, "Password must be at least 6 characters.").optional(),
+  leadsAllowed: z.number().int().min(0).max(100_000).nullable().optional(),
+  dailyTargetAmount: z.number().min(0).max(10_000_000).optional(),
+  password: z
+    .string()
+    .min(6, "Password must be at least 6 characters.")
+    .max(128, "Password must be at most 128 characters.")
+    .optional(),
   passwordResetAction: z.enum(["APPROVE", "DECLINE"]).optional(),
 });
 
@@ -22,8 +28,10 @@ export async function PATCH(
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
-  const json = await request.json();
-  const parsed = patchAgentSchema.safeParse(json);
+  const body = await parseJsonBody(request);
+  if (body.errorResponse) return body.errorResponse;
+
+  const parsed = patchAgentSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message || "Invalid payload" },
@@ -31,12 +39,23 @@ export async function PATCH(
     );
   }
 
-  const existing = await prisma.user.findUnique({ where: { id } });
+  const existing = await queryOne<{
+    id: string;
+    role: string;
+    lastSeenAt: Date | null;
+    pendingPasswordHash: string | null;
+  }>(
+    `SELECT "id", "role", "lastSeenAt", "pendingPasswordHash" FROM "User" WHERE "id" = $1`,
+    [id]
+  );
   if (!existing || existing.role !== "AGENT") {
     return NextResponse.json({ error: "Agent not found" }, { status: 404 });
   }
 
+  const onlineNow = isAgentOnline(existing.lastSeenAt);
   const nextData: Record<string, unknown> = {};
+  let revokeSessions = false;
+
   if (parsed.data.name) {
     nextData.name = parsed.data.name.trim();
   }
@@ -46,14 +65,25 @@ export async function PATCH(
       parsed.data.approvalStatus === "APPROVED" &&
       parsed.data.isActive === undefined
     ) {
-      nextData.isActive = true;
+      nextData.pausedByManager = false;
+      nextData.isActive = onlineNow;
     }
     if (parsed.data.approvalStatus === "REJECTED") {
       nextData.isActive = false;
+      nextData.pausedByManager = true;
+      revokeSessions = true;
     }
   }
   if (parsed.data.isActive !== undefined) {
-    nextData.isActive = parsed.data.isActive;
+    if (parsed.data.isActive === false) {
+      // Manager explicitly paused the agent; only Manager can allow them back
+      nextData.isActive = false;
+      nextData.pausedByManager = true;
+    } else {
+      // Manager allows agent back into the pool; activates immediately if online
+      nextData.pausedByManager = false;
+      nextData.isActive = onlineNow;
+    }
   }
   if (parsed.data.leadsAllowed !== undefined) {
     nextData.leadsAllowed = parsed.data.leadsAllowed;
@@ -66,6 +96,7 @@ export async function PATCH(
     nextData.passwordHash = await hashPassword(parsed.data.password);
     nextData.pendingPasswordHash = null;
     nextData.passwordResetRequestedAt = null;
+    revokeSessions = true;
   } else if (parsed.data.passwordResetAction === "APPROVE") {
     if (!existing.pendingPasswordHash) {
       return NextResponse.json(
@@ -76,34 +107,57 @@ export async function PATCH(
     nextData.passwordHash = existing.pendingPasswordHash;
     nextData.pendingPasswordHash = null;
     nextData.passwordResetRequestedAt = null;
+    revokeSessions = true;
   } else if (parsed.data.passwordResetAction === "DECLINE") {
     nextData.pendingPasswordHash = null;
     nextData.passwordResetRequestedAt = null;
   }
 
-  const { agent, assignedUnassignedCount } = await prisma.$transaction(
+  const setClauses: string[] = [];
+  const params: unknown[] = [];
+  for (const [key, val] of Object.entries(nextData)) {
+    params.push(val);
+    setClauses.push(`"${key}" = $${params.length}`);
+  }
+  if (revokeSessions) {
+    setClauses.push(`"tokenVersion" = "tokenVersion" + 1`);
+  }
+  setClauses.push(`"updatedAt" = NOW()`);
+  params.push(id);
+
+  const { agent, assignedUnassignedCount } = await withTransaction(
     async (tx) => {
-      const updated = await tx.user.update({
-        where: { id },
-        data: nextData,
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          registeredIp: true,
-          lastLoginIp: true,
-          approvalStatus: true,
-          role: true,
-          isActive: true,
-          leadsAllowed: true,
-          dailyTargetAmount: true,
-          passwordResetRequestedAt: true,
-          createdAt: true,
-        },
-      });
+      const updatedRes = await tx.query<{
+        id: string;
+        name: string;
+        email: string | null;
+        registeredIp: string | null;
+        lastLoginIp: string | null;
+        approvalStatus: string;
+        role: string;
+        isActive: boolean;
+        pausedByManager: boolean;
+        lastSeenAt: Date | null;
+        leadsAllowed: number | null;
+        dailyTargetAmount: number;
+        passwordResetRequestedAt: Date | null;
+        createdAt: Date;
+      }>(
+        `UPDATE "User"
+         SET ${setClauses.join(", ")}
+         WHERE "id" = $${params.length}
+         RETURNING "id", "name", "email", "registeredIp", "lastLoginIp", "approvalStatus",
+                   "role", "isActive", "pausedByManager", "lastSeenAt", "leadsAllowed",
+                   "dailyTargetAmount", "passwordResetRequestedAt", "createdAt"`,
+        params
+      );
+      const updated = updatedRes.rows[0];
 
       const { assignedCount } = await distributeUnassignedLeads(tx);
-      return { agent: updated, assignedUnassignedCount: assignedCount };
+      return {
+        agent: { ...updated, isOnline: isAgentOnline(updated.lastSeenAt) },
+        assignedUnassignedCount: assignedCount,
+      };
     }
   );
 
@@ -118,18 +172,25 @@ export async function DELETE(
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
-  const existing = await prisma.user.findUnique({
-    where: { id },
-    include: {
-      _count: { select: { assignedLeads: true, submittedOrders: true } },
-    },
-  });
+  const existing = await queryOne<{
+    id: string;
+    role: string;
+    assignedLeadsCount: number;
+    submittedOrdersCount: number;
+  }>(
+    `SELECT u."id", u."role",
+            (SELECT COUNT(*)::int FROM "Lead" l WHERE l."assignedAgentId" = u."id") AS "assignedLeadsCount",
+            (SELECT COUNT(*)::int FROM "Order" o WHERE o."agentId" = u."id") AS "submittedOrdersCount"
+     FROM "User" u
+     WHERE u."id" = $1`,
+    [id]
+  );
 
   if (!existing || existing.role !== "AGENT") {
     return NextResponse.json({ error: "Agent not found" }, { status: 404 });
   }
 
-  if (existing._count.assignedLeads > 0 || existing._count.submittedOrders > 0) {
+  if (existing.assignedLeadsCount > 0 || existing.submittedOrdersCount > 0) {
     return NextResponse.json(
       {
         error:
@@ -139,6 +200,6 @@ export async function DELETE(
     );
   }
 
-  await prisma.user.delete({ where: { id } });
+  await query(`DELETE FROM "User" WHERE "id" = $1`, [id]);
   return NextResponse.json({ ok: true });
 }

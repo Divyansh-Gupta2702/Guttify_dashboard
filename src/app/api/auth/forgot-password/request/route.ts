@@ -2,22 +2,42 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword } from "@/lib/auth";
+import { parseJsonBody } from "@/lib/http";
+import { getClientIpFromRequest } from "@/lib/ip";
 import {
   resolveSmtpConfig,
   sendManagerPasswordResetOtpEmail,
 } from "@/lib/mailer";
-import { prisma } from "@/lib/prisma";
+import { query, queryOne } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const requestSchema = z.object({
-  email: z.string().trim().email("Enter a valid Manager email address."),
+  email: z.string().trim().email("Enter a valid Manager email address.").max(254),
 });
 
 const OTP_EXPIRY_MINUTES = 15;
 
 export async function POST(request: Request) {
   try {
-    const json = await request.json();
-    const parsed = requestSchema.safeParse(json);
+    const clientIp = getClientIpFromRequest(request);
+    const ipLimit = checkRateLimit(
+      `mgr-reset-req:ip:${clientIp}`,
+      5,
+      15 * 60 * 1000
+    );
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many reset requests. Try again in ${ipLimit.retryAfterSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
+
+    const body = await parseJsonBody(request);
+    if (body.errorResponse) return body.errorResponse;
+
+    const parsed = requestSchema.safeParse(body.data);
     if (!parsed.success) {
       return NextResponse.json(
         {
@@ -29,34 +49,56 @@ export async function POST(request: Request) {
       );
     }
 
+    const email = parsed.data.email.trim().toLowerCase();
+    const emailLimit = checkRateLimit(
+      `mgr-reset-req:email:${email}`,
+      3,
+      15 * 60 * 1000
+    );
+    if (!emailLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many reset requests for this email. Try again in ${emailLimit.retryAfterSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
+
     const smtp = await resolveSmtpConfig();
     if (!smtp) {
       return NextResponse.json(
         {
           error:
-            "SMTP is not configured. Set SMTP_USER/SMTP_PASS or GMAIL_IMAP_EMAIL/GMAIL_IMAP_APP_PASSWORD in .env (or connect Gmail IMAP in Settings).",
+            "Password reset email delivery is currently unavailable. Contact your administrator.",
         },
-        { status: 400 }
+        { status: 503 }
       );
     }
 
-    const email = parsed.data.email.trim().toLowerCase();
-    const manager = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true, name: true, email: true, role: true },
-    });
+    const manager = await queryOne<{
+      id: string;
+      name: string;
+      email: string | null;
+      role: string;
+      isActive: boolean;
+    }>(
+      `SELECT "id", "name", "email", "role", "isActive" FROM "User" WHERE "email" = $1`,
+      [email]
+    );
 
-    if (manager && manager.role === "MANAGER" && manager.email) {
+    if (manager && manager.role === "MANAGER" && manager.isActive && manager.email) {
       const otp = crypto.randomInt(100000, 1000000).toString();
       const resetOtpHash = await hashPassword(otp);
       const resetOtpExpiresAt = new Date(
         Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000
       );
 
-      await prisma.user.update({
-        where: { id: manager.id },
-        data: { resetOtpHash, resetOtpExpiresAt },
-      });
+      await query(
+        `UPDATE "User"
+         SET "resetOtpHash" = $1, "resetOtpExpiresAt" = $2, "resetOtpAttempts" = 0, "updatedAt" = NOW()
+         WHERE "id" = $3`,
+        [resetOtpHash, resetOtpExpiresAt, manager.id]
+      );
 
       await sendManagerPasswordResetOtpEmail({
         toEmail: manager.email,
@@ -68,12 +110,13 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       message:
-        "If a Manager account exists for that email, a 6-digit verification code has been sent via SMTP.",
+        "If a Manager account exists for that email, a 6-digit verification code has been sent.",
     });
   } catch (error) {
     console.error("Manager forgot-password request error:", error);
-    const detail =
-      error instanceof Error ? error.message : "Failed to send reset email.";
-    return NextResponse.json({ error: detail }, { status: 500 });
+    return NextResponse.json(
+      { error: "Unable to send verification code right now." },
+      { status: 500 }
+    );
   }
 }

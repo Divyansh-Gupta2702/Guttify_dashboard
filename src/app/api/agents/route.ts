@@ -1,67 +1,86 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword, requireSession } from "@/lib/auth";
-import {
-  ACTIVE_ASSIGNED_LEAD_WHERE,
-  distributeUnassignedLeads,
-} from "@/lib/distribution";
+import { distributeUnassignedLeads } from "@/lib/distribution";
+import { generateId, pool, query, queryOne, withTransaction } from "@/lib/db";
+import { parseJsonBody } from "@/lib/http";
 import { isPrivateOrLoopbackIp, normalizeIp } from "@/lib/ip";
-import { prisma } from "@/lib/prisma";
+import { expireOfflineAgents, isAgentOnline } from "@/lib/presence";
 
 export async function GET() {
-  const auth = await requireSession();
+  const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const rows = await prisma.user.findMany({
-    where: { role: "AGENT" },
-    orderBy: [{ isActive: "desc" }, { createdAt: "asc" }],
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      registeredIp: true,
-      lastLoginIp: true,
-      approvalStatus: true,
-      role: true,
-      isActive: true,
-      leadsAllowed: true,
-      dailyTargetAmount: true,
-      pendingPasswordHash: true,
-      passwordResetRequestedAt: true,
-      createdAt: true,
-      _count: {
-        select: {
-          assignedLeads: {
-            where: ACTIVE_ASSIGNED_LEAD_WHERE,
-          },
-          submittedOrders: true,
-        },
-      },
-    },
-  });
+  await expireOfflineAgents(pool);
 
-  const agents = rows.map(({ pendingPasswordHash, ...rest }) => ({
-    ...rest,
-    hasPendingPasswordReset: Boolean(pendingPasswordHash),
-  }));
+  const rowsRes = await query<{
+    id: string;
+    name: string;
+    email: string | null;
+    registeredIp: string | null;
+    lastLoginIp: string | null;
+    approvalStatus: string;
+    role: string;
+    isActive: boolean;
+    pausedByManager: boolean;
+    lastSeenAt: Date | null;
+    leadsAllowed: number | null;
+    dailyTargetAmount: number;
+    pendingPasswordHash: string | null;
+    passwordResetRequestedAt: Date | null;
+    createdAt: Date;
+    assignedLeadsCount: number;
+    submittedOrdersCount: number;
+  }>(
+    `SELECT u."id", u."name", u."email", u."registeredIp", u."lastLoginIp",
+            u."approvalStatus", u."role", u."isActive", u."pausedByManager",
+            u."lastSeenAt", u."leadsAllowed", u."dailyTargetAmount",
+            u."pendingPasswordHash", u."passwordResetRequestedAt", u."createdAt",
+            (SELECT COUNT(*)::int FROM "Lead" l
+             LEFT JOIN "Order" o ON o."leadId" = l."id"
+             WHERE l."assignedAgentId" = u."id"
+               AND l."status" <> 'WRONG_NUMBER'
+               AND (o."id" IS NULL OR o."status" <> 'DISPATCHED')) AS "assignedLeadsCount",
+            (SELECT COUNT(*)::int FROM "Order" o2 WHERE o2."agentId" = u."id") AS "submittedOrdersCount"
+     FROM "User" u
+     WHERE u."role" = 'AGENT'
+     ORDER BY u."isActive" DESC, u."createdAt" ASC`
+  );
+
+  const agents = rowsRes.rows.map(
+    ({ pendingPasswordHash, assignedLeadsCount, submittedOrdersCount, ...rest }) => ({
+      ...rest,
+      _count: {
+        assignedLeads: assignedLeadsCount,
+        submittedOrders: submittedOrdersCount,
+      },
+      isOnline: isAgentOnline(rest.lastSeenAt),
+      hasPendingPasswordReset: Boolean(pendingPasswordHash),
+    })
+  );
 
   return NextResponse.json({ agents });
 }
 
 const createAgentSchema = z.object({
-  name: z.string().trim().optional(),
-  registeredIp: z.string().trim().min(1, "IP address is required."),
-  password: z.string().min(6, "Password must be at least 6 characters."),
-  leadsAllowed: z.number().int().min(0).nullable().optional(),
-  dailyTargetAmount: z.number().min(0).optional(),
+  name: z.string().trim().max(100).optional(),
+  registeredIp: z.string().trim().min(1, "IP address is required.").max(64),
+  password: z
+    .string()
+    .min(6, "Password must be at least 6 characters.")
+    .max(128, "Password must be at most 128 characters."),
+  leadsAllowed: z.number().int().min(0).max(100_000).nullable().optional(),
+  dailyTargetAmount: z.number().min(0).max(10_000_000).optional(),
 });
 
 export async function POST(request: Request) {
   const auth = await requireSession(["MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
-  const json = await request.json();
-  const parsed = createAgentSchema.safeParse(json);
+  const body = await parseJsonBody(request);
+  if (body.errorResponse) return body.errorResponse;
+
+  const parsed = createAgentSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
       {
@@ -84,7 +103,10 @@ export async function POST(request: Request) {
     );
   }
 
-  const existing = await prisma.user.findUnique({ where: { registeredIp } });
+  const existing = await queryOne<{ id: string }>(
+    `SELECT "id" FROM "User" WHERE "registeredIp" = $1`,
+    [registeredIp]
+  );
   if (existing) {
     return NextResponse.json(
       { error: `An agent with IP ${registeredIp} already exists.` },
@@ -94,35 +116,27 @@ export async function POST(request: Request) {
 
   const name = parsed.data.name?.trim() || `Agent (${registeredIp})`;
   const passwordHash = await hashPassword(parsed.data.password);
-  const { agent, assignedUnassignedCount } = await prisma.$transaction(
+  const { agent, assignedUnassignedCount } = await withTransaction(
     async (tx) => {
-      const created = await tx.user.create({
-        data: {
+      const createdRes = await tx.query(
+        `INSERT INTO "User" (
+           "id", "name", "email", "registeredIp", "passwordHash", "role",
+           "approvalStatus", "isActive", "pausedByManager", "lastSeenAt",
+           "leadsAllowed", "dailyTargetAmount", "createdAt", "updatedAt"
+         ) VALUES ($1, $2, NULL, $3, $4, 'AGENT', 'APPROVED', false, false, NULL, $5, $6, NOW(), NOW())
+         RETURNING "id", "name", "email", "registeredIp", "role", "isActive", "pausedByManager", "leadsAllowed", "dailyTargetAmount", "createdAt"`,
+        [
+          generateId(),
           name,
-          email: null,
           registeredIp,
           passwordHash,
-          role: "AGENT",
-          approvalStatus: "APPROVED",
-          isActive: true,
-          leadsAllowed: parsed.data.leadsAllowed ?? null,
-          dailyTargetAmount: parsed.data.dailyTargetAmount ?? 5000,
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          registeredIp: true,
-          role: true,
-          isActive: true,
-          leadsAllowed: true,
-          dailyTargetAmount: true,
-          createdAt: true,
-        },
-      });
+          parsed.data.leadsAllowed ?? null,
+          parsed.data.dailyTargetAmount ?? 5000,
+        ]
+      );
 
       const { assignedCount } = await distributeUnassignedLeads(tx);
-      return { agent: created, assignedUnassignedCount: assignedCount };
+      return { agent: createdRes.rows[0], assignedUnassignedCount: assignedCount };
     }
   );
 
