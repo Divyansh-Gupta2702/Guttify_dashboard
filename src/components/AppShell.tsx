@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  CalendarDays,
   Inbox,
   LogOut,
   Mail,
@@ -156,6 +157,12 @@ export function AppShell({
       label: user.role === "MANAGER" ? "Order Dispatch" : "My Orders",
       icon: PackageCheck,
       show: true,
+    },
+    {
+      href: "/reports",
+      label: "Monthly Reports",
+      icon: CalendarDays,
+      show: user.role === "MANAGER",
     },
     {
       href: "/settings",

@@ -7,20 +7,28 @@ export async function GET(request: Request) {
   if (auth.errorResponse) return auth.errorResponse;
 
   const { searchParams } = new URL(request.url);
-  const range = searchParams.get("range") || "all";
+  const range = searchParams.get("range") || "today";
+  const monthParam = searchParams.get("month");
 
   let from: Date | undefined;
+  let to: Date | undefined;
   const now = new Date();
 
-  if (range === "today") {
+  if (monthParam && /^\d{4}-\d{2}$/.test(monthParam)) {
+    const [y, m] = monthParam.split("-").map(Number);
+    from = new Date(y, m - 1, 1);
+    to = new Date(y, m, 0, 23, 59, 59, 999);
+  } else if (range === "today") {
     from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  } else if (range === "7d") {
-    from = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-  } else if (range === "30d") {
-    from = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  } else if (range === "week" || range === "7d") {
+    const day = now.getDay();
+    const diffToMonday = day === 0 ? 6 : day - 1;
+    from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
+  } else if (range === "month" || range === "30d") {
+    from = new Date(now.getFullYear(), now.getMonth(), 1);
   }
 
-  const analytics = await getDashboardAnalytics({ from });
+  const analytics = await getDashboardAnalytics({ from, to });
 
   if (auth.user.role !== "MANAGER") {
     return NextResponse.json({

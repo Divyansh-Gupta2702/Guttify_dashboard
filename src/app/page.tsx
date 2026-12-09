@@ -17,7 +17,7 @@ import type { DashboardAnalytics } from "@/lib/analytics";
 import { LEAD_STATUS_LABELS, LeadStatus } from "@/lib/constants";
 
 function DashboardContent({ user }: { user: ClientUser }) {
-  const [range, setRange] = useState<"all" | "today" | "7d" | "30d">("all");
+  const [range, setRange] = useState<"today" | "week" | "month">("today");
   const [data, setData] = useState<DashboardAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
@@ -87,10 +87,9 @@ function DashboardContent({ user }: { user: ClientUser }) {
           <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
             {(
               [
-                ["all", "All Time"],
                 ["today", "Today"],
-                ["7d", "7D"],
-                ["30d", "30D"],
+                ["week", "This Week"],
+                ["month", "This Month"],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -311,6 +310,7 @@ function DashboardContent({ user }: { user: ClientUser }) {
                 <th className="px-4 py-3 text-right">Dispatched</th>
                 <th className="px-4 py-3 text-right">Delivered / RTO</th>
                 <th className="px-4 py-3">In-Transit Today / Target</th>
+                <th className="px-4 py-3">Monthly / Target</th>
                 <th className="px-5 py-3">Conversion Rate</th>
               </tr>
             </thead>
@@ -401,6 +401,43 @@ function DashboardContent({ user }: { user: ClientUser }) {
                       />
                     </div>
                   </td>
+                  <td className="px-4 py-3.5">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-slate-900">
+                        ₹{agent.monthlyInTransitAmount.toLocaleString("en-IN")}
+                      </span>
+                      <span className="text-slate-400">
+                        / ₹{agent.monthlyTargetAmount.toLocaleString("en-IN")}
+                      </span>
+                      {agent.monthlyTargetHit && (
+                        <span
+                          title="Monthly target reached!"
+                          className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700"
+                        >
+                          ✓
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          agent.monthlyTargetHit ? "bg-emerald-500" : "bg-indigo-500"
+                        }`}
+                        style={{
+                          width: `${
+                            agent.monthlyTargetAmount > 0
+                              ? Math.min(
+                                  100,
+                                  (agent.monthlyInTransitAmount /
+                                    agent.monthlyTargetAmount) *
+                                    100
+                                )
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </td>
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-3">
                       <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-100">
@@ -429,7 +466,7 @@ function DashboardContent({ user }: { user: ClientUser }) {
               {(!data || data.agentMetrics.length === 0) && (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="px-5 py-8 text-center text-sm text-slate-500"
                   >
                     No agents found yet.
