@@ -14,6 +14,7 @@ export async function GET(request: Request) {
   const search = searchParams.get("search")?.trim();
   const agentIdParam = searchParams.get("agentId");
   const hasOrderParam = searchParams.get("hasOrder");
+  const dateParam = searchParams.get("date");
   const page = Math.min(1000, Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1));
   const pageSize = Math.min(
     200,
@@ -40,6 +41,16 @@ export async function GET(request: Request) {
 
   if (hasOrderParam === "false") {
     conditions.push(`o."id" IS NULL`);
+  }
+
+  if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+    const [y, m, d] = dateParam.split("-").map(Number);
+    const startOfDay = new Date(y, m - 1, d, 0, 0, 0, 0);
+    const endOfDay = new Date(y, m - 1, d, 23, 59, 59, 999);
+    params.push(startOfDay);
+    conditions.push(`l."receivedAt" >= $${params.length}`);
+    params.push(endOfDay);
+    conditions.push(`l."receivedAt" <= $${params.length}`);
   }
 
   if (search) {

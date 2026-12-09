@@ -89,6 +89,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [agentFilter, setAgentFilter] = useState("");
+  const [dateFilter, setDateFilter] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -123,6 +124,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
     params.set("pageSize", "50");
     if (statusFilter !== "ALL") params.set("status", statusFilter);
     if (agentFilter) params.set("agentId", agentFilter);
+    if (dateFilter) params.set("date", dateFilter);
     if (search.trim()) params.set("search", search.trim());
 
     const res = await fetch(`/api/leads?${params.toString()}`);
@@ -133,7 +135,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
       setTotalLeads(json.total ?? json.leads.length);
     }
     setLoading(false);
-  }, [statusFilter, agentFilter, search, page]);
+  }, [statusFilter, agentFilter, dateFilter, search, page]);
 
   useEffect(() => {
     loadLeads();
@@ -381,6 +383,29 @@ function LeadsContent({ user }: { user: ClientUser }) {
             ))}
           </select>
         )}
+        <div className="flex items-center gap-1.5">
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => {
+              setDateFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none focus:border-indigo-500"
+          />
+          {dateFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setDateFilter("");
+                setPage(1);
+              }}
+              className="rounded-lg border border-slate-200 px-2 py-2 text-xs text-slate-500 hover:bg-slate-50"
+            >
+              Clear
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Leads Table */}
@@ -391,6 +416,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
               <tr>
                 <th className="px-5 py-3">Lead Contact</th>
                 <th className="px-4 py-3">Campaign / Source</th>
+                <th className="px-4 py-3">Date</th>
                 <th className="px-4 py-3">Assigned Agent</th>
                 <th className="px-4 py-3">Lead Status</th>
                 <th className="px-4 py-3">Order Status</th>
@@ -415,8 +441,11 @@ function LeadsContent({ user }: { user: ClientUser }) {
                       {lead.campaignName || "Direct / General"}
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      {lead.source} • {new Date(lead.receivedAt).toLocaleDateString()}
+                      {lead.source}
                     </div>
+                  </td>
+                  <td className="px-4 py-3.5 text-xs text-slate-600 whitespace-nowrap">
+                    {new Date(lead.receivedAt).toLocaleDateString()}
                   </td>
                   <td className="px-4 py-3.5 text-xs font-medium text-slate-700">
                     {lead.assignedAgent?.name ?? (
@@ -462,7 +491,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
               {!loading && leads.length === 0 && (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="px-5 py-10 text-center text-sm text-slate-500"
                   >
                     No leads match the current filters.
