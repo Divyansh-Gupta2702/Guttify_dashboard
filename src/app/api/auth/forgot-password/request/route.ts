@@ -86,7 +86,7 @@ export async function POST(request: Request) {
       [email]
     );
 
-    if (manager && manager.role === "MANAGER" && manager.isActive && manager.email) {
+    if (manager && manager.role === "ADMIN" && manager.isActive && manager.email) {
       const otp = crypto.randomInt(100000, 1000000).toString();
       const resetOtpHash = await hashPassword(otp);
       const resetOtpExpiresAt = new Date(

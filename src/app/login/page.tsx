@@ -16,7 +16,7 @@ import {
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<"LOGIN" | "REGISTER" | "RESET">("LOGIN");
-  const [resetTab, setResetTab] = useState<"AGENT" | "MANAGER">("AGENT");
+  const [resetTab, setResetTab] = useState<"AGENT" | "ADMIN">("AGENT");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
@@ -496,7 +496,7 @@ export default function LoginPage() {
                   type="button"
                   onClick={() => {
                     setMode("RESET");
-                    setResetTab(identifier.includes("@") ? "MANAGER" : "AGENT");
+                    setResetTab(identifier.includes("@") ? "ADMIN" : "AGENT");
                     if (identifier.includes("@")) {
                       setManagerResetEmail(identifier);
                     }
@@ -643,12 +643,12 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setResetTab("MANAGER");
+                  setResetTab("ADMIN");
                   setError(null);
                   setSuccessMsg(null);
                 }}
                 className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                  resetTab === "MANAGER"
+                  resetTab === "ADMIN"
                     ? "bg-white text-indigo-700 shadow-xs"
                     : "text-slate-600 hover:text-slate-900"
                 }`}

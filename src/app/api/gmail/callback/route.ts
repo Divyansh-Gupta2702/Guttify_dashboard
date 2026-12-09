@@ -9,7 +9,7 @@ const GMAIL_OAUTH_STATE_COOKIE = "gmail_oauth_state";
 
 export async function GET(request: Request) {
   const origin = getPublicOriginFromRequest(request);
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) {
     return NextResponse.redirect(new URL("/login", origin));
   }

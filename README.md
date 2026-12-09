@@ -1,6 +1,6 @@
-# MetaLeads CRM
+# Guttify Dashboard
 
-A full-stack web service for scraping incoming **Meta Lead Ads** notifications from Gmail, distributing leads to calling agents via Round-Robin, managing agent calls and multi-product orders, confirming and dispatching orders as a Manager, and tracking live conversion and daily target metrics on a dashboard.
+A full-stack web service for scraping incoming **Meta Lead Ads** notifications from Gmail, distributing leads to calling agents via Round-Robin, managing agent calls and multi-product orders, confirming/dispatching orders and tracking logistics (`In Transit`, `Delivered`, `RTO`), and monitoring daily, weekly, and monthly targets on a dashboard.
 
 ---
 
@@ -146,13 +146,18 @@ Docker's default bridge networking (`ports: 3000:3000`) NATs incoming connection
 
 ---
 
-## Default Manager Account
+## First-Time Admin Setup
 
-After running `npm run db:seed`, the default Manager account is created (change the password after first sign-in):
+After running `npm run db:seed` (which initializes PostgreSQL tables and seeds the LifeChart product catalog), open `/login` in your browser. If no `ADMIN` account exists yet, you will see the **First-Time Setup** form to create your initial Admin account with your own email and password.
 
-| Role | Name | Email | Password |
-| --- | --- | --- | --- |
-| **Manager** | Guttify Manager | `tech@guttify.com` | `Guttify@123` |
+## Roles & Access Levels
+
+| Role | Responsibilities |
+| --- | --- |
+| **`ADMIN`** | Full access: Gmail/Shiprocket settings, agent onboarding/targets/passwords, lead & order management, logistics, and monthly reports. |
+| **`TEAM_LEAD`** | Supervisor access: Dashboard, Monthly Reports (`/reports`), reassigning leads, and pausing/resuming agents. |
+| **`DISPATCH_MANAGER`** | Operations access: Confirming, dispatching, cancelling orders, and updating shipment status (`In Transit`, `Delivered`, `RTO`). |
+| **`AGENT`** | Calling queue (`/leads`), logging call outcomes, and submitting/editing pre-dispatch orders. |
 
 ---
 
@@ -165,8 +170,7 @@ After running `npm run db:seed`, the default Manager account is created (change 
 | `npm run start` | Starts `server.mjs --prod` in production mode |
 | `npm test` | Runs Vitest unit tests (`vitest run`) |
 | `npm run typecheck` | Runs TypeScript compiler checks (`tsc --noEmit`) |
-| `npm run db:push` | Pushes Prisma schema changes to SQLite |
-| `npm run db:seed` | Seeds default Manager/Agent accounts and LifeChart product catalog |
+| `npm run db:seed` | Initializes PostgreSQL tables and seeds LifeChart product catalog |
 
 ---
 

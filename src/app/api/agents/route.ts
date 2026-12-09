@@ -8,7 +8,7 @@ import { isPrivateOrLoopbackIp, normalizeIp } from "@/lib/ip";
 import { expireOfflineAgents, isAgentOnline } from "@/lib/presence";
 
 export async function GET() {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN", "TEAM_LEAD"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   await expireOfflineAgents(pool);
@@ -80,7 +80,7 @@ const createAgentSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const body = await parseJsonBody(request);

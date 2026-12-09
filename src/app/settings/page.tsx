@@ -147,7 +147,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
   }, []);
 
   useEffect(() => {
-    if (user.role !== "MANAGER") return;
+    if (user.role !== "ADMIN") return;
     loadAll();
     const timer = window.setInterval(async () => {
       const res = await fetch("/api/agents").catch(() => null);
@@ -160,7 +160,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
     return () => window.clearInterval(timer);
   }, [user.role, loadAll]);
 
-  if (user.role !== "MANAGER") {
+  if (user.role !== "ADMIN") {
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm font-medium text-amber-800">
         Only Managers can configure Gmail scraping and agent rosters.

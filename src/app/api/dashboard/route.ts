@@ -30,7 +30,7 @@ export async function GET(request: Request) {
 
   const analytics = await getDashboardAnalytics({ from, to });
 
-  if (auth.user.role !== "MANAGER") {
+  if (auth.user.role !== "ADMIN" && auth.user.role !== "TEAM_LEAD") {
     return NextResponse.json({
       ...analytics,
       agentMetrics: analytics.agentMetrics.map((m) => ({

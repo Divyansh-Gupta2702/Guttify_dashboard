@@ -14,6 +14,7 @@ function getCurrentMonthValue(): string {
 
 function ReportsContent({ user }: { user: ClientUser }) {
   const [month, setMonth] = useState<string>(getCurrentMonthValue);
+  const [agentSearch, setAgentSearch] = useState("");
   const [data, setData] = useState<DashboardAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -33,10 +34,10 @@ function ReportsContent({ user }: { user: ClientUser }) {
     loadReport();
   }, [loadReport]);
 
-  if (user.role !== "MANAGER") {
+  if (user.role !== "ADMIN" && user.role !== "TEAM_LEAD") {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
-        Monthly reports are only available to Managers.
+        Monthly reports are only available to Admins and Team Leads.
       </div>
     );
   }
@@ -121,10 +122,17 @@ function ReportsContent({ user }: { user: ClientUser }) {
 
       {/* Per-Agent Monthly Breakdown */}
       <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="border-b border-slate-100 px-5 py-4">
+        <div className="flex flex-col gap-2 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-base font-bold text-slate-900">
             Agent Monthly Breakdown ({month})
           </h2>
+          <input
+            type="search"
+            value={agentSearch}
+            onChange={(e) => setAgentSearch(e.target.value)}
+            placeholder="Search agent..."
+            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-500"
+          />
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -140,7 +148,16 @@ function ReportsContent({ user }: { user: ClientUser }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {data?.agentMetrics.map((agent) => (
+              {data?.agentMetrics
+                .filter((agent) => {
+                  const q = agentSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    agent.agentName.toLowerCase().includes(q) ||
+                    agent.email.toLowerCase().includes(q)
+                  );
+                })
+                .map((agent) => (
                 <tr key={agent.agentId} className="hover:bg-slate-50/70">
                   <td className="px-5 py-3.5 font-semibold text-slate-900">
                     {agent.agentName}

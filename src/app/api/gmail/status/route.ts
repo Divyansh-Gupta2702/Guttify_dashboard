@@ -7,7 +7,7 @@ import { parseJsonBody } from "@/lib/http";
 import { query, queryOne } from "@/lib/db";
 
 export async function GET() {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const [resolved, row, syncLogsRes] = await Promise.all([
@@ -62,7 +62,7 @@ const updateSettingsSchema = z.object({
 });
 
 export async function PATCH(request: Request) {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const body = await parseJsonBody(request);
@@ -115,7 +115,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE() {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   await query(

@@ -68,7 +68,7 @@ export async function POST(request: Request) {
 
     if (
       !manager ||
-      manager.role !== "MANAGER" ||
+      manager.role !== "ADMIN" ||
       !manager.isActive ||
       !manager.resetOtpHash ||
       !manager.resetOtpExpiresAt ||

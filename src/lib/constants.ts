@@ -1,5 +1,7 @@
 export const USER_ROLES = {
-  MANAGER: "MANAGER",
+  ADMIN: "ADMIN",
+  TEAM_LEAD: "TEAM_LEAD",
+  DISPATCH_MANAGER: "DISPATCH_MANAGER",
   AGENT: "AGENT",
 } as const;
 

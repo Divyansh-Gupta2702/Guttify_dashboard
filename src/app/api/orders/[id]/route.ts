@@ -38,7 +38,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN", "DISPATCH_MANAGER"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;

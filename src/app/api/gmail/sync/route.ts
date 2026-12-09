@@ -3,7 +3,7 @@ import { requireSession } from "@/lib/auth";
 import { syncGmailLeads } from "@/lib/gmail";
 
 export async function POST() {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {

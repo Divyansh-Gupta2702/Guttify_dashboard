@@ -13,7 +13,7 @@ const imapConnectSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const body = await parseJsonBody(request);

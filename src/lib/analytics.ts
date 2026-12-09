@@ -23,6 +23,7 @@ export interface AgentPerformanceMetric {
   dailyInTransitAmount: number;
   dailyTargetAmount: number;
   dailyTargetHit: boolean;
+  weeklyInTransitAmount: number;
   monthlyInTransitAmount: number;
   monthlyTargetAmount: number;
   monthlyTargetHit: boolean;
@@ -144,8 +145,24 @@ export async function getDashboardAnalytics(
     59,
     999
   );
+  const dayOfWeek = now.getDay();
+  const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+  const startOfWeek = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - diffToMonday
+  );
+  const endOfWeek = new Date(
+    startOfWeek.getFullYear(),
+    startOfWeek.getMonth(),
+    startOfWeek.getDate() + 6,
+    23,
+    59,
+    59,
+    999
+  );
 
-  const [leadsRes, ordersRes, todayDispatchedRes, monthDispatchedRes, agentsRes, syncLogsRes] =
+  const [leadsRes, ordersRes, todayDispatchedRes, weekDispatchedRes, monthDispatchedRes, agentsRes, syncLogsRes] =
     await Promise.all([
       query<{
         id: string;
@@ -189,6 +206,20 @@ export async function getDashboardAnalytics(
              OR ("dispatchedAt" IS NULL AND "createdAt" >= $1 AND "createdAt" <= $2)
            )`,
         [startOfToday, endOfToday]
+      ),
+      query<{
+        id: string;
+        agentId: string;
+        totalAmount: number;
+      }>(
+        `SELECT "id", "agentId", "totalAmount"
+         FROM "Order"
+         WHERE "status" = 'DISPATCHED'
+           AND (
+             ("dispatchedAt" >= $1 AND "dispatchedAt" <= $2)
+             OR ("dispatchedAt" IS NULL AND "createdAt" >= $1 AND "createdAt" <= $2)
+           )`,
+        [startOfWeek, endOfWeek]
       ),
       query<{
         id: string;
@@ -246,6 +277,7 @@ export async function getDashboardAnalytics(
   }));
   const orders = ordersRes.rows;
   const todayDispatchedOrders = todayDispatchedRes.rows;
+  const weekDispatchedOrders = weekDispatchedRes.rows;
   const monthDispatchedOrders = monthDispatchedRes.rows;
   const agents = agentsRes.rows;
   const recentSyncLogs = syncLogsRes.rows;
@@ -429,6 +461,14 @@ export async function getDashboardAnalytics(
     );
   }
 
+  const agentWeeklyInTransitMap = new Map<string, number>();
+  for (const ord of weekDispatchedOrders) {
+    agentWeeklyInTransitMap.set(
+      ord.agentId,
+      (agentWeeklyInTransitMap.get(ord.agentId) ?? 0) + ord.totalAmount
+    );
+  }
+
   const agentMonthlyInTransitMap = new Map<string, number>();
   for (const ord of monthDispatchedOrders) {
     agentMonthlyInTransitMap.set(
@@ -464,6 +504,7 @@ export async function getDashboardAnalytics(
     const dailyTargetHit =
       dailyTargetAmount > 0 && agentDailyInTransit >= dailyTargetAmount;
 
+    const agentWeeklyInTransit = agentWeeklyInTransitMap.get(agent.id) ?? 0;
     const agentMonthlyInTransit = agentMonthlyInTransitMap.get(agent.id) ?? 0;
     const monthlyTargetAmount = agent.monthlyTargetAmount ?? 150000;
     const monthlyTargetHit =
@@ -496,6 +537,7 @@ export async function getDashboardAnalytics(
       dailyInTransitAmount: agentDailyInTransit,
       dailyTargetAmount,
       dailyTargetHit,
+      weeklyInTransitAmount: agentWeeklyInTransit,
       monthlyInTransitAmount: agentMonthlyInTransit,
       monthlyTargetAmount,
       monthlyTargetHit,

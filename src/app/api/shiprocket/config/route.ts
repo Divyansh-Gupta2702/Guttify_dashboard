@@ -6,7 +6,7 @@ import { query, queryOne } from "@/lib/db";
 import { connectShiprocket } from "@/lib/shiprocket";
 
 export async function GET() {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const cfg = await queryOne<{
@@ -44,7 +44,7 @@ const connectSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const body = await parseJsonBody(request);
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE() {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   await query(

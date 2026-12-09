@@ -16,9 +16,11 @@ import {
   UserCheck,
 } from "lucide-react";
 
+import type { UserRole } from "@/lib/constants";
+
 export interface ClientUser {
   userId: string;
-  role: "MANAGER" | "AGENT";
+  role: UserRole;
   email: string | null;
   registeredIp?: string | null;
   name: string;
@@ -148,13 +150,16 @@ export function AppShell({
     { href: "/", label: "Dashboard", icon: BarChart3, show: true },
     {
       href: "/leads",
-      label: user.role === "MANAGER" ? "Leads & Scraping" : "My Call Queue",
-      icon: user.role === "MANAGER" ? Inbox : PhoneCall,
+      label: user.role === "ADMIN" ? "Leads & Scraping" : "My Call Queue",
+      icon: user.role === "ADMIN" ? Inbox : PhoneCall,
       show: true,
     },
     {
       href: "/orders",
-      label: user.role === "MANAGER" ? "Order Dispatch" : "My Orders",
+      label:
+        user.role === "ADMIN" || user.role === "DISPATCH_MANAGER"
+          ? "Order Dispatch"
+          : "My Orders",
       icon: PackageCheck,
       show: true,
     },
@@ -162,13 +167,13 @@ export function AppShell({
       href: "/reports",
       label: "Monthly Reports",
       icon: CalendarDays,
-      show: user.role === "MANAGER",
+      show: user.role === "ADMIN" || user.role === "TEAM_LEAD",
     },
     {
       href: "/settings",
       label: "Gmail & Agents",
       icon: Settings,
-      show: user.role === "MANAGER",
+      show: user.role === "ADMIN",
     },
   ].filter((item) => item.show);
 
@@ -216,12 +221,12 @@ export function AppShell({
           <div className="mb-3 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2.5">
             <div
               className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                user.role === "MANAGER"
+                user.role === "ADMIN"
                   ? "bg-indigo-100 text-indigo-700"
                   : "bg-emerald-100 text-emerald-700"
               }`}
             >
-              {user.role === "MANAGER" ? (
+              {user.role === "ADMIN" ? (
                 <ShieldCheck className="h-4 w-4" />
               ) : (
                 <UserCheck className="h-4 w-4" />
@@ -232,7 +237,13 @@ export function AppShell({
                 {user.name}
               </div>
               <div className="text-[11px] font-medium text-slate-500">
-                {user.role === "MANAGER" ? "Manager / Admin" : "Calling Agent"}
+                {user.role === "ADMIN"
+                  ? "Admin"
+                  : user.role === "TEAM_LEAD"
+                    ? "Team Lead"
+                    : user.role === "DISPATCH_MANAGER"
+                      ? "Dispatch Manager"
+                      : "Calling Agent"}
               </div>
             </div>
           </div>

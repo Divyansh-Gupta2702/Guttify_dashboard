@@ -21,7 +21,7 @@ const setupSchema = z.object({
 
 export async function GET() {
   const row = await queryOne<{ count: number }>(
-    `SELECT COUNT(*)::int AS "count" FROM "User" WHERE "role" = 'MANAGER'`
+    `SELECT COUNT(*)::int AS "count" FROM "User" WHERE "role" = 'ADMIN'`
   );
   return NextResponse.json({ needsSetup: (row?.count ?? 0) === 0 });
 }
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
     const created = await withTransaction(async (tx) => {
       await tx.query(`LOCK TABLE "User" IN EXCLUSIVE MODE`);
       const existing = await tx.query<{ count: number }>(
-        `SELECT COUNT(*)::int AS "count" FROM "User" WHERE "role" = 'MANAGER'`
+        `SELECT COUNT(*)::int AS "count" FROM "User" WHERE "role" = 'ADMIN'`
       );
       if ((existing.rows[0]?.count ?? 0) > 0) {
         return null;
@@ -65,7 +65,7 @@ export async function POST(request: Request) {
       }>(
         `INSERT INTO "User" (
            "id", "name", "email", "passwordHash", "role", "approvalStatus", "isActive", "createdAt", "updatedAt"
-         ) VALUES ($1, $2, $3, $4, 'MANAGER', 'APPROVED', true, NOW(), NOW())
+         ) VALUES ($1, $2, $3, $4, 'ADMIN', 'APPROVED', true, NOW(), NOW())
          RETURNING "id", "name", "email", "role", "tokenVersion"`,
         [id, parsed.data.name.trim(), email, passwordHash]
       );
@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     const token = await signSessionToken(
       {
         userId: created.id,
-        role: "MANAGER",
+        role: "ADMIN",
         email: created.email,
         registeredIp: null,
         name: created.name,

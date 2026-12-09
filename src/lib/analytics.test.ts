@@ -69,6 +69,12 @@ describe("getDashboardAnalytics", () => {
       })
       .mockResolvedValueOnce({
         rows: [
+          { id: "o1", agentId: "ag1", totalAmount: 1500 },
+          { id: "o3", agentId: "ag2", totalAmount: 3000 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [
           {
             id: "ag1",
             name: "Riya",

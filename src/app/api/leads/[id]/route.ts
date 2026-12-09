@@ -169,9 +169,13 @@ export async function PATCH(
 
   const { status, callNotes, assignedAgentId, order } = parsed.data;
 
-  if (assignedAgentId !== undefined && auth.user.role !== "MANAGER") {
+  if (
+    assignedAgentId !== undefined &&
+    auth.user.role !== "ADMIN" &&
+    auth.user.role !== "TEAM_LEAD"
+  ) {
     return NextResponse.json(
-      { error: "Only managers can reassign leads." },
+      { error: "Only managers or team leads can reassign leads." },
       { status: 403 }
     );
   }

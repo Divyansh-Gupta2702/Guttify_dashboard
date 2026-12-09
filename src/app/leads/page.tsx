@@ -142,7 +142,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
   }, [loadLeads]);
 
   useEffect(() => {
-    if (user.role === "MANAGER") {
+    if (user.role === "ADMIN") {
       fetch("/api/agents").then(async (res) => {
         if (res.ok) {
           const json = await res.json();
@@ -302,16 +302,16 @@ function LeadsContent({ user }: { user: ClientUser }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {user.role === "MANAGER" ? "Leads & Distribution" : "My Call Queue"}
+            {user.role === "ADMIN" ? "Leads & Distribution" : "My Call Queue"}
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            {user.role === "MANAGER"
+            {user.role === "ADMIN"
               ? "All incoming Meta leads from Gmail, assigned to agents via round-robin."
               : "Call your assigned leads, log outcomes, and submit confirmed orders to the manager."}
           </p>
         </div>
 
-        {user.role === "MANAGER" && (
+        {user.role === "ADMIN" && (
           <button
             onClick={() => setShowAddModal(true)}
             className="inline-flex items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
@@ -365,7 +365,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
           ))}
         </select>
 
-        {user.role === "MANAGER" && (
+        {user.role === "ADMIN" && (
           <select
             value={agentFilter}
             onChange={(e) => {
@@ -599,7 +599,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
                 </div>
 
                 {/* Manager Reassignment */}
-                {user.role === "MANAGER" && (
+                {user.role === "ADMIN" && (
                   <div>
                     <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                       <UserPlus className="h-3.5 w-3.5" /> Assigned Calling Agent

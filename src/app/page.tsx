@@ -18,6 +18,7 @@ import { LEAD_STATUS_LABELS, LeadStatus } from "@/lib/constants";
 
 function DashboardContent({ user }: { user: ClientUser }) {
   const [range, setRange] = useState<"today" | "week" | "month">("today");
+  const [agentSearch, setAgentSearch] = useState("");
   const [data, setData] = useState<DashboardAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
@@ -106,7 +107,7 @@ function DashboardContent({ user }: { user: ClientUser }) {
             ))}
           </div>
 
-          {user.role === "MANAGER" && (
+          {user.role === "ADMIN" && (
             <button
               onClick={handleSyncGmail}
               disabled={actionBusy}
@@ -291,12 +292,21 @@ function DashboardContent({ user }: { user: ClientUser }) {
               Conversion Rate = Dispatched Orders ÷ Distributed Leads × 100
             </p>
           </div>
-          <Link
-            href="/orders"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-          >
-            Go to Order Dispatch Queue <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="search"
+              value={agentSearch}
+              onChange={(e) => setAgentSearch(e.target.value)}
+              placeholder="Search agent..."
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-500"
+            />
+            <Link
+              href="/orders"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+            >
+              Go to Order Dispatch Queue <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -309,13 +319,27 @@ function DashboardContent({ user }: { user: ClientUser }) {
                 <th className="px-4 py-3 text-right">Submitted</th>
                 <th className="px-4 py-3 text-right">Dispatched</th>
                 <th className="px-4 py-3 text-right">Delivered / RTO</th>
-                <th className="px-4 py-3">In-Transit Today / Target</th>
-                <th className="px-4 py-3">Monthly / Target</th>
+                <th className="px-4 py-3">
+                  {range === "month"
+                    ? "Monthly / Target"
+                    : range === "week"
+                      ? "In-Transit This Week / Target"
+                      : "In-Transit Today / Target"}
+                </th>
                 <th className="px-5 py-3">Conversion Rate</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {data?.agentMetrics.map((agent) => (
+              {data?.agentMetrics
+                .filter((agent) => {
+                  const q = agentSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    agent.agentName.toLowerCase().includes(q) ||
+                    agent.email.toLowerCase().includes(q)
+                  );
+                })
+                .map((agent) => (
                 <tr key={agent.agentId} className="hover:bg-slate-50/70">
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-2">
@@ -361,82 +385,60 @@ function DashboardContent({ user }: { user: ClientUser }) {
                   <td className="px-4 py-3.5 text-right font-semibold text-emerald-700">
                     {agent.ordersDispatched}
                   </td>
-                  <td className="px-4 py-3.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-slate-900">
-                        ₹{agent.dailyInTransitAmount.toLocaleString("en-IN")}
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        / ₹{agent.dailyTargetAmount.toLocaleString("en-IN")}
-                      </span>
-                      {agent.dailyTargetHit && (
-                        <span
-                          title="Daily target achieved!"
-                          className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                          Target Hit
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          agent.dailyTargetHit ? "bg-emerald-500" : "bg-amber-500"
-                        }`}
-                        style={{
-                          width: `${
-                            agent.dailyTargetAmount > 0
-                              ? Math.min(
-                                  100,
-                                  Math.round(
-                                    (agent.dailyInTransitAmount /
-                                      agent.dailyTargetAmount) *
-                                      100
-                                  )
-                                )
-                              : 0
-                          }%`,
-                        }}
-                      />
+                  <td className="px-4 py-3.5 text-right text-xs font-semibold">
+                    <span className="text-emerald-700">{agent.ordersDelivered}</span>
+                    {" / "}
+                    <span className="text-rose-700">{agent.ordersRto}</span>
+                    <div className="text-[10px] font-normal text-slate-500">
+                      {agent.deliveryRate}% del.
                     </div>
                   </td>
                   <td className="px-4 py-3.5">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-semibold text-slate-900">
-                        ₹{agent.monthlyInTransitAmount.toLocaleString("en-IN")}
-                      </span>
-                      <span className="text-slate-400">
-                        / ₹{agent.monthlyTargetAmount.toLocaleString("en-IN")}
-                      </span>
-                      {agent.monthlyTargetHit && (
-                        <span
-                          title="Monthly target reached!"
-                          className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700"
-                        >
-                          ✓
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          agent.monthlyTargetHit ? "bg-emerald-500" : "bg-indigo-500"
-                        }`}
-                        style={{
-                          width: `${
-                            agent.monthlyTargetAmount > 0
-                              ? Math.min(
-                                  100,
-                                  (agent.monthlyInTransitAmount /
-                                    agent.monthlyTargetAmount) *
-                                    100
-                                )
-                              : 0
-                          }%`,
-                        }}
-                      />
-                    </div>
+                    {(() => {
+                      const amount =
+                        range === "month"
+                          ? agent.monthlyInTransitAmount
+                          : range === "week"
+                            ? agent.weeklyInTransitAmount
+                            : agent.dailyInTransitAmount;
+                      const target =
+                        range === "month"
+                          ? agent.monthlyTargetAmount
+                          : range === "week"
+                            ? agent.dailyTargetAmount * 7
+                            : agent.dailyTargetAmount;
+                      const hit = target > 0 && amount >= target;
+                      const pct = target > 0 ? Math.min(100, Math.round((amount / target) * 100)) : 0;
+                      return (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-slate-900">
+                              ₹{amount.toLocaleString("en-IN")}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              / ₹{target.toLocaleString("en-IN")}
+                            </span>
+                            {hit && (
+                              <span
+                                title="Target achieved!"
+                                className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                                Target Hit
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                hit ? "bg-emerald-500" : "bg-amber-500"
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </>
+                      );
+                    })()}
                   </td>
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-3">
@@ -453,20 +455,12 @@ function DashboardContent({ user }: { user: ClientUser }) {
                       </span>
                     </div>
                   </td>
-                  <td className="px-4 py-3.5 text-right text-xs font-semibold">
-                    <span className="text-emerald-700">{agent.ordersDelivered}</span>
-                    {" / "}
-                    <span className="text-rose-700">{agent.ordersRto}</span>
-                    <div className="text-[10px] font-normal text-slate-500">
-                      {agent.deliveryRate}% del.
-                    </div>
-                  </td>
                 </tr>
               ))}
               {(!data || data.agentMetrics.length === 0) && (
                 <tr>
                   <td
-                    colSpan={9}
+                    colSpan={8}
                     className="px-5 py-8 text-center text-sm text-slate-500"
                   >
                     No agents found yet.

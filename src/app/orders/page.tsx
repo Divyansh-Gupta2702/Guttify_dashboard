@@ -267,12 +267,12 @@ function OrdersContent({ user }: { user: ClientUser }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {user.role === "MANAGER"
+            {user.role === "ADMIN"
               ? "Manager Order Confirmation & Dispatch"
               : "My Submitted Orders"}
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            {user.role === "MANAGER"
+            {user.role === "ADMIN"
               ? "Review orders submitted by agents, confirm details, and enter courier tracking to dispatch."
               : "Track manager confirmation and dispatch status of orders you submitted."}
           </p>
@@ -457,7 +457,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 </button>
               )}
 
-              {user.role === "MANAGER" && (
+              {(user.role === "ADMIN" || user.role === "DISPATCH_MANAGER") && (
                 <>
                   {order.status === "PENDING_CONFIRMATION" && (
                     <button

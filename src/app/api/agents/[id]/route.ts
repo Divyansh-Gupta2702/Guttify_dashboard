@@ -25,7 +25,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN", "TEAM_LEAD"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
@@ -37,6 +37,22 @@ export async function PATCH(
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message || "Invalid payload" },
       { status: 400 }
+    );
+  }
+
+  if (
+    auth.user.role === "TEAM_LEAD" &&
+    (parsed.data.name !== undefined ||
+      parsed.data.approvalStatus !== undefined ||
+      parsed.data.leadsAllowed !== undefined ||
+      parsed.data.dailyTargetAmount !== undefined ||
+      parsed.data.monthlyTargetAmount !== undefined ||
+      parsed.data.password !== undefined ||
+      parsed.data.passwordResetAction !== undefined)
+  ) {
+    return NextResponse.json(
+      { error: "Team Leads can only pause or resume agents." },
+      { status: 403 }
     );
   }
 
@@ -173,7 +189,7 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSession(["MANAGER"]);
+  const auth = await requireSession(["ADMIN", "TEAM_LEAD"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
