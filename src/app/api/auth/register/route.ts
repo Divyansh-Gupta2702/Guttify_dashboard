@@ -3,7 +3,7 @@ import { z } from "zod";
 import { hashPassword } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/http";
 import { getClientIpFromRequest, isPrivateOrLoopbackIp } from "@/lib/ip";
-import { generateId, queryOne } from "@/lib/db";
+import { generateId, query, queryOne } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const registerSchema = z.object({
@@ -60,7 +60,10 @@ export async function POST(request: Request) {
       name: string;
       approvalStatus: string;
     }>(
-      `SELECT "id", "name", "approvalStatus" FROM "User" WHERE "registeredIp" = $1`,
+      `SELECT "id", "name", "approvalStatus"
+       FROM "User"
+       WHERE "registeredIp" = $1
+         AND "approvalStatus" IN ('APPROVED', 'PENDING')`,
       [clientIp]
     );
 

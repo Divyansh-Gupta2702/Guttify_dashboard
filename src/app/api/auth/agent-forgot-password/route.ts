@@ -89,6 +89,16 @@ export async function POST(request: Request) {
       );
     }
 
+    if (agent.approvalStatus === "LEFT") {
+      return NextResponse.json(
+        {
+          error:
+            "This agent account has been marked as Left and can no longer sign in.",
+        },
+        { status: 403 }
+      );
+    }
+
     const pendingPasswordHash = await hashPassword(parsed.data.newPassword);
     await query(
       `UPDATE "User"

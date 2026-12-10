@@ -109,15 +109,22 @@ export async function POST(request: Request) {
     );
   }
 
-  const existing = await queryOne<{ id: string }>(
-    `SELECT "id" FROM "User" WHERE "registeredIp" = $1`,
+  const existing = await queryOne<{ id: string; approvalStatus: string }>(
+    `SELECT "id", "approvalStatus" FROM "User" WHERE "registeredIp" = $1`,
     [registeredIp]
   );
   if (existing) {
-    return NextResponse.json(
-      { error: `An agent with IP ${registeredIp} already exists.` },
-      { status: 409 }
-    );
+    if (existing.approvalStatus === "LEFT") {
+      await query(
+        `UPDATE "User" SET "registeredIp" = NULL, "updatedAt" = NOW() WHERE "id" = $1`,
+        [existing.id]
+      );
+    } else {
+      return NextResponse.json(
+        { error: `An agent with IP ${registeredIp} already exists.` },
+        { status: 409 }
+      );
+    }
   }
 
   const name = parsed.data.name.trim();

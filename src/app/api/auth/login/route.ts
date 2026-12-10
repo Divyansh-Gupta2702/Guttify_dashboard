@@ -98,7 +98,10 @@ export async function POST(request: Request) {
           tokenVersion: number;
         }>(
           `SELECT "id", "name", "email", "registeredIp", "passwordHash", "role", "approvalStatus", "isActive", "pausedByManager", "tokenVersion"
-           FROM "User" WHERE "registeredIp" = $1`,
+           FROM "User"
+           WHERE "registeredIp" = $1
+           ORDER BY CASE WHEN "approvalStatus" = 'APPROVED' THEN 0 WHEN "approvalStatus" = 'PENDING' THEN 1 ELSE 2 END
+           LIMIT 1`,
           [normalizeIp(rawIdentifier)]
         );
 
@@ -130,6 +133,16 @@ export async function POST(request: Request) {
     if (user.approvalStatus === "REJECTED") {
       return NextResponse.json(
         { error: "Your agent registration was declined by a Manager." },
+        { status: 403 }
+      );
+    }
+
+    if (user.approvalStatus === "LEFT") {
+      return NextResponse.json(
+        {
+          error:
+            "This agent account has been marked as Left and can no longer sign in.",
+        },
         { status: 403 }
       );
     }

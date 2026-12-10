@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS "User" (
   "id" TEXT PRIMARY KEY,
   "name" TEXT NOT NULL,
   "email" TEXT UNIQUE,
-  "registeredIp" TEXT UNIQUE,
+  "registeredIp" TEXT,
   "lastLoginIp" TEXT,
   "passwordHash" TEXT NOT NULL,
   "role" TEXT NOT NULL DEFAULT 'AGENT',
@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS "User" (
 );
 ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "monthlyTargetAmount" DOUBLE PRECISION NOT NULL DEFAULT 150000;
 CREATE INDEX IF NOT EXISTS "User_role_approvalStatus_isActive_idx" ON "User"("role", "approvalStatus", "isActive");
+ALTER TABLE "User" DROP CONSTRAINT IF EXISTS "User_registeredIp_key";
+CREATE UNIQUE INDEX IF NOT EXISTS "User_registeredIp_active_key" ON "User"("registeredIp") WHERE "registeredIp" IS NOT NULL AND "approvalStatus" IN ('APPROVED', 'PENDING');
 
 CREATE TABLE IF NOT EXISTS "DistributionState" (
   "id" INTEGER PRIMARY KEY DEFAULT 1,

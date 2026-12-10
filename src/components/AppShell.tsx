@@ -14,6 +14,7 @@ import {
   Settings,
   ShieldCheck,
   UserCheck,
+  Users,
 } from "lucide-react";
 
 import type { UserRole } from "@/lib/constants";
@@ -167,6 +168,12 @@ export function AppShell({
       href: "/reports",
       label: "Monthly Reports",
       icon: CalendarDays,
+      show: user.role === "ADMIN" || user.role === "TEAM_LEAD",
+    },
+    {
+      href: "/agents",
+      label: "Agents",
+      icon: Users,
       show: user.role === "ADMIN" || user.role === "TEAM_LEAD",
     },
     {

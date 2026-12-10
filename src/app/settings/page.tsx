@@ -46,7 +46,7 @@ interface AgentRow {
   email: string | null;
   registeredIp: string | null;
   lastLoginIp: string | null;
-  approvalStatus: "PENDING" | "APPROVED" | "REJECTED";
+  approvalStatus: "PENDING" | "APPROVED" | "REJECTED" | "LEFT";
   isActive: boolean;
   pausedByManager?: boolean;
   isOnline?: boolean;
@@ -500,7 +500,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
 
   async function handleApproval(
     agent: AgentRow,
-    approvalStatus: "APPROVED" | "REJECTED"
+    approvalStatus: "APPROVED" | "REJECTED" | "LEFT"
   ) {
     const res = await fetch(`/api/agents/${agent.id}`, {
       method: "PATCH",
@@ -516,6 +516,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
             ? json.assignedUnassignedCount > 0
               ? `Approved ${agent.name} and assigned ${json.assignedUnassignedCount} unassigned lead(s).`
               : `Approved ${agent.name} (${agent.registeredIp ?? agent.email}) and added to Round-Robin pool.`
+            : approvalStatus === "LEFT"
+            ? `Marked ${agent.name} as Left and released their IP address.`
             : `Declined registration for ${agent.name}.`,
       });
       await loadAll();
@@ -1231,263 +1233,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
             Add to Round-Robin Pool
           </button>
         </form>
-
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs lg:col-span-2">
-          <div className="flex flex-col gap-1 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-base font-bold text-slate-900">
-              Active Round-Robin Agents
-            </h2>
-            {serverPrivateIps.length > 0 ? (
-              <div className="text-xs text-slate-500">
-                Private IP Signup URL:{" "}
-                <a
-                  href={`http://${serverPrivateIps[0]}:${
-                    typeof window !== "undefined" && window.location.port
-                      ? window.location.port
-                      : "3000"
-                  }/login`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded bg-indigo-50 px-2 py-0.5 font-mono font-semibold text-indigo-700 hover:underline"
-                >
-                  http://{serverPrivateIps[0]}:
-                  {typeof window !== "undefined" && window.location.port
-                    ? window.location.port
-                    : "3000"}
-                  /login
-                </a>
-              </div>
-            ) : (
-              inDockerContainer && (
-                <div className="text-xs text-amber-700">
-                  Private IP Signup URL: Set{" "}
-                  <code className="rounded bg-amber-50 px-1 py-0.5 font-mono font-semibold">
-                    HOST_LAN_IP
-                  </code>{" "}
-                  in <code className="font-mono">.env</code> or open CRM via your host LAN IP
-                </div>
-              )
-            )}
-          </div>
-          <div className="divide-y divide-slate-100">
-            {rosterAgents.map((agent) => (
-              <div
-                key={agent.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-slate-900">
-                      {agent.name}
-                    </span>
-                    {agent.approvalStatus === "APPROVED" && (
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          agent.isOnline
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-slate-100 text-slate-500"
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            agent.isOnline ? "bg-emerald-500" : "bg-slate-400"
-                          }`}
-                        />
-                        {agent.isOnline ? "Online" : "Offline"}
-                      </span>
-                    )}
-                    {agent.pausedByManager && agent.approvalStatus === "APPROVED" && (
-                      <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
-                        Paused by Manager
-                      </span>
-                    )}
-                    {agent.approvalStatus === "REJECTED" && (
-                      <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
-                        Declined
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    {agent.email && <span>{agent.email}</span>}
-                    {agent.registeredIp && (
-                      <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
-                        <Globe className="h-3 w-3" /> {agent.registeredIp}
-                      </span>
-                    )}
-                    <span>
-                      • {agent._count.assignedLeads} leads •{" "}
-                      {agent._count.submittedOrders} orders
-                    </span>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <label className="text-[11px] font-medium text-slate-500">
-                      Leads Allowed:
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      placeholder="No limit"
-                      value={agentEdits[agent.id]?.leadsAllowed ?? ""}
-                      onChange={(e) =>
-                        setAgentEdits((prev) => ({
-                          ...prev,
-                          [agent.id]: {
-                            leadsAllowed: e.target.value,
-                            dailyTarget:
-                              prev[agent.id]?.dailyTarget ??
-                              String(agent.dailyTargetAmount ?? 5000),
-                            monthlyTarget:
-                              prev[agent.id]?.monthlyTarget ??
-                              String(agent.monthlyTargetAmount ?? 150000),
-                          },
-                        }))
-                      }
-                      className="w-16 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <label className="text-[11px] font-medium text-slate-500">
-                      Daily Target ₹:
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step="100"
-                      value={agentEdits[agent.id]?.dailyTarget ?? "5000"}
-                      onChange={(e) =>
-                        setAgentEdits((prev) => ({
-                          ...prev,
-                          [agent.id]: {
-                            leadsAllowed: prev[agent.id]?.leadsAllowed ?? "",
-                            dailyTarget: e.target.value,
-                            monthlyTarget:
-                              prev[agent.id]?.monthlyTarget ??
-                              String(agent.monthlyTargetAmount ?? 150000),
-                          },
-                        }))
-                      }
-                      className="w-20 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <label className="text-[11px] font-medium text-slate-500">
-                      Monthly Target ₹:
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step="500"
-                      value={agentEdits[agent.id]?.monthlyTarget ?? "150000"}
-                      onChange={(e) =>
-                        setAgentEdits((prev) => ({
-                          ...prev,
-                          [agent.id]: {
-                            leadsAllowed: prev[agent.id]?.leadsAllowed ?? "",
-                            dailyTarget:
-                              prev[agent.id]?.dailyTarget ??
-                              String(agent.dailyTargetAmount ?? 5000),
-                            monthlyTarget: e.target.value,
-                          },
-                        }))
-                      }
-                      className="w-24 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleSaveAgentLimits(agent)}
-                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                  >
-                    Save
-                  </button>
-                  {resettingAgentId === agent.id ? (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="password"
-                        minLength={6}
-                        value={resetAgentPassword}
-                        onChange={(e) => setResetAgentPassword(e.target.value)}
-                        placeholder="New pass (6+)"
-                        className="w-28 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-indigo-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleDirectResetAgentPassword(agent)}
-                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
-                      >
-                        Set
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setResettingAgentId(null);
-                          setResetAgentPassword("");
-                        }}
-                        className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setResettingAgentId(agent.id);
-                        setResetAgentPassword("");
-                      }}
-                      title="Reset agent password"
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                    >
-                      <KeyRound className="h-3 w-3" /> Reset Pass
-                    </button>
-                  )}
-                  {agent.approvalStatus === "APPROVED" ? (
-                    <button
-                      onClick={() => handleToggleAgent(agent)}
-                      title={
-                        agent.pausedByManager
-                          ? "Allow this agent back into the auto-online leads pool"
-                          : "Pause this agent (blocks auto-activation until a Manager allows them)"
-                      }
-                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                        agent.pausedByManager
-                          ? "bg-amber-50 text-amber-800 hover:bg-amber-100"
-                          : agent.isActive
-                          ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                      }`}
-                    >
-                      {agent.pausedByManager
-                        ? "Allow in Pool"
-                        : agent.isActive
-                        ? "Active in Pool (Pause)"
-                        : "Offline (Pause)"}
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleApproval(agent, "APPROVED")}
-                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                    >
-                      Approve
-                    </button>
-                  )}
-                  {agent._count.assignedLeads === 0 &&
-                    agent._count.submittedOrders === 0 && (
-                      <button
-                        onClick={() => handleDeleteAgent(agent)}
-                        title="Remove agent"
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:border-rose-200 hover:text-rose-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
     </div>
   );

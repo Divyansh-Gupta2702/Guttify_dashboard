@@ -3,13 +3,15 @@ import { z } from "zod";
 import { hashPassword, requireSession } from "@/lib/auth";
 import { distributeUnassignedLeads } from "@/lib/distribution";
 import { parseJsonBody } from "@/lib/http";
+import { isPrivateOrLoopbackIp, normalizeIp } from "@/lib/ip";
 import { isAgentOnline } from "@/lib/presence";
 import { query, queryOne, withTransaction } from "@/lib/db";
 
 const patchAgentSchema = z.object({
   isActive: z.boolean().optional(),
   name: z.string().trim().min(2).max(100).optional(),
-  approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
+  registeredIp: z.string().trim().min(3).max(64).nullable().optional(),
+  approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED", "LEFT"]).optional(),
   leadsAllowed: z.number().int().min(0).max(100_000).nullable().optional(),
   dailyTargetAmount: z.number().min(0).max(10_000_000).optional(),
   monthlyTargetAmount: z.number().min(0).max(100_000_000).optional(),
@@ -20,6 +22,60 @@ const patchAgentSchema = z.object({
     .optional(),
   passwordResetAction: z.enum(["APPROVE", "DECLINE"]).optional(),
 });
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireSession(["ADMIN", "TEAM_LEAD"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
+  const { id } = await context.params;
+  const agent = await queryOne<{
+    id: string;
+    name: string;
+    email: string | null;
+    registeredIp: string | null;
+    lastLoginIp: string | null;
+    approvalStatus: string;
+    role: string;
+    isActive: boolean;
+    pausedByManager: boolean;
+    lastSeenAt: Date | null;
+    leadsAllowed: number | null;
+    dailyTargetAmount: number;
+    monthlyTargetAmount: number;
+    passwordResetRequestedAt: Date | null;
+    createdAt: Date;
+    assignedLeadsCount: number;
+    submittedOrdersCount: number;
+  }>(
+    `SELECT u."id", u."name", u."email", u."registeredIp", u."lastLoginIp", u."approvalStatus",
+            u."role", u."isActive", u."pausedByManager", u."lastSeenAt", u."leadsAllowed",
+            u."dailyTargetAmount", u."monthlyTargetAmount", u."passwordResetRequestedAt", u."createdAt",
+            (SELECT COUNT(*)::int FROM "Lead" l WHERE l."assignedAgentId" = u."id") AS "assignedLeadsCount",
+            (SELECT COUNT(*)::int FROM "Order" o WHERE o."agentId" = u."id") AS "submittedOrdersCount"
+     FROM "User" u
+     WHERE u."id" = $1`,
+    [id]
+  );
+
+  if (!agent || agent.role !== "AGENT") {
+    return NextResponse.json({ error: "Agent not found" }, { status: 404 });
+  }
+
+  return NextResponse.json({
+    agent: {
+      ...agent,
+      isOnline: isAgentOnline(agent.lastSeenAt),
+      hasPendingPasswordReset: Boolean(agent.passwordResetRequestedAt),
+      _count: {
+        assignedLeads: agent.assignedLeadsCount,
+        submittedOrders: agent.submittedOrdersCount,
+      },
+    },
+  });
+}
 
 export async function PATCH(
   request: Request,
@@ -59,10 +115,11 @@ export async function PATCH(
   const existing = await queryOne<{
     id: string;
     role: string;
+    registeredIp: string | null;
     lastSeenAt: Date | null;
     pendingPasswordHash: string | null;
   }>(
-    `SELECT "id", "role", "lastSeenAt", "pendingPasswordHash" FROM "User" WHERE "id" = $1`,
+    `SELECT "id", "role", "registeredIp", "lastSeenAt", "pendingPasswordHash" FROM "User" WHERE "id" = $1`,
     [id]
   );
   if (!existing || existing.role !== "AGENT") {
@@ -76,6 +133,39 @@ export async function PATCH(
   if (parsed.data.name) {
     nextData.name = parsed.data.name.trim();
   }
+  if (parsed.data.registeredIp !== undefined) {
+    if (parsed.data.registeredIp === null) {
+      nextData.registeredIp = null;
+    } else {
+      const normalizedIp = normalizeIp(parsed.data.registeredIp);
+      if (!isPrivateOrLoopbackIp(normalizedIp)) {
+        return NextResponse.json(
+          {
+            error:
+              "Enter a valid private IPv4 address (192.168.x.x, 10.x.x.x, 172.16-31.x.x, or 127.0.0.1).",
+          },
+          { status: 400 }
+        );
+      }
+      const conflict = await queryOne<{ id: string; name: string }>(
+        `SELECT "id", "name"
+         FROM "User"
+         WHERE "registeredIp" = $1
+           AND "approvalStatus" IN ('APPROVED', 'PENDING')
+           AND "id" <> $2`,
+        [normalizedIp, id]
+      );
+      if (conflict) {
+        return NextResponse.json(
+          {
+            error: `IP ${normalizedIp} is already assigned to ${conflict.name}.`,
+          },
+          { status: 409 }
+        );
+      }
+      nextData.registeredIp = normalizedIp;
+    }
+  }
   if (parsed.data.approvalStatus) {
     nextData.approvalStatus = parsed.data.approvalStatus;
     if (
@@ -85,9 +175,15 @@ export async function PATCH(
       nextData.pausedByManager = false;
       nextData.isActive = onlineNow;
     }
-    if (parsed.data.approvalStatus === "REJECTED") {
+    if (
+      parsed.data.approvalStatus === "REJECTED" ||
+      parsed.data.approvalStatus === "LEFT"
+    ) {
       nextData.isActive = false;
       nextData.pausedByManager = true;
+      if (parsed.data.approvalStatus === "REJECTED") {
+        nextData.registeredIp = null;
+      }
       revokeSessions = true;
     }
   }
@@ -96,6 +192,7 @@ export async function PATCH(
       // Manager explicitly paused the agent; only Manager can allow them back
       nextData.isActive = false;
       nextData.pausedByManager = true;
+      revokeSessions = true;
     } else {
       // Manager allows agent back into the pool; activates immediately if online
       nextData.pausedByManager = false;
@@ -147,6 +244,14 @@ export async function PATCH(
 
   const { agent, assignedUnassignedCount } = await withTransaction(
     async (tx) => {
+      if (parsed.data.approvalStatus === "APPROVED" && existing.registeredIp) {
+        await tx.query(
+          `UPDATE "User"
+           SET "registeredIp" = NULL, "updatedAt" = NOW()
+           WHERE "registeredIp" = $1 AND "approvalStatus" = 'LEFT' AND "id" <> $2`,
+          [existing.registeredIp, id]
+        );
+      }
       const updatedRes = await tx.query<{
         id: string;
         name: string;
