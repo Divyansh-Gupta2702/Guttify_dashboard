@@ -64,6 +64,6 @@ describe("IP helpers", () => {
       "192.168.1.50"
     );
     expect(extractPrivateIpFromHostHeader("localhost:3000")).toBeNull();
-    expect(extractPrivateIpFromHostHeader("crm.example.com")).toBeNull();
+    expect(extractPrivateIpFromHostHeader("dashboard.example.com")).toBeNull();
   });
 });

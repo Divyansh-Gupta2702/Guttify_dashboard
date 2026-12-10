@@ -90,7 +90,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(502, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          error: "Upstream MetaLeads CRM server unreachable",
+          error: "Upstream Lifechart Dashboard server unreachable",
         })
       );
     } else if (!res.destroyed) {

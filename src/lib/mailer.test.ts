@@ -44,7 +44,7 @@ describe("SMTP mailer helper", () => {
   });
 
   it("falls back to Gmail IMAP credentials from .env for SMTP", async () => {
-    process.env.GMAIL_IMAP_EMAIL = "alerts@guttify.com";
+    process.env.GMAIL_IMAP_EMAIL = "alerts@lifechart.com";
     process.env.GMAIL_IMAP_APP_PASSWORD = "abcd efgh ijkl mnop";
 
     const cfg = await resolveSmtpConfig();
@@ -52,23 +52,23 @@ describe("SMTP mailer helper", () => {
       host: "smtp.gmail.com",
       port: 465,
       secure: true,
-      user: "alerts@guttify.com",
+      user: "alerts@lifechart.com",
       pass: "abcdefghijklmnop",
-      from: "alerts@guttify.com",
+      from: "alerts@lifechart.com",
     });
   });
 
   it("prefers explicit SMTP_* env vars and sends OTP email", async () => {
     process.env.SMTP_HOST = "smtp.example.com";
     process.env.SMTP_PORT = "587";
-    process.env.SMTP_USER = "noreply@guttify.com";
+    process.env.SMTP_USER = "noreply@lifechart.com";
     process.env.SMTP_PASS = "secret-pass";
-    process.env.SMTP_FROM = "support@guttify.com";
+    process.env.SMTP_FROM = "support@lifechart.com";
     mockSendMail.mockResolvedValue({ messageId: "msg-1" });
 
     await sendManagerPasswordResetOtpEmail({
-      toEmail: "tech@guttify.com",
-      managerName: "Guttify Manager",
+      toEmail: "tech@lifechart.com",
+      managerName: "Lifechart Manager",
       otp: "123456",
       expiresMinutes: 15,
     });
@@ -78,7 +78,7 @@ describe("SMTP mailer helper", () => {
         host: "smtp.example.com",
         port: 587,
         secure: false,
-        auth: { user: "noreply@guttify.com", pass: "secret-pass" },
+        auth: { user: "noreply@lifechart.com", pass: "secret-pass" },
         connectionTimeout: 10000,
         greetingTimeout: 10000,
         socketTimeout: 15000,
@@ -86,8 +86,8 @@ describe("SMTP mailer helper", () => {
     );
     expect(mockSendMail).toHaveBeenCalledWith(
       expect.objectContaining({
-        to: "tech@guttify.com",
-        from: '"Guttify Dashboard" <support@guttify.com>',
+        to: "tech@lifechart.com",
+        from: '"Lifechart Dashboard" <support@lifechart.com>',
       })
     );
   });

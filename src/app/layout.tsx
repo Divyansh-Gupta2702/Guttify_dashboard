@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Guttify Dashboard — Gmail Lead Scraper & Order Dispatch",
+  title: "Lifechart Dashboard — Gmail Lead Scraper & Order Dispatch",
   description:
     "Scrape Meta Lead Ads from Gmail, distribute to calling agents, confirm & dispatch orders, and track conversion analytics.",
 };

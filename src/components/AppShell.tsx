@@ -140,7 +140,7 @@ export function AppShell({
         <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-6 py-4 shadow-sm">
           <div className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
           <span className="text-sm font-medium text-slate-600">
-            Loading Guttify Dashboard...
+            Loading Lifechart Dashboard...
           </span>
         </div>
       </div>
@@ -194,7 +194,7 @@ export function AppShell({
             </div>
             <div>
               <div className="text-sm font-bold tracking-tight text-slate-900">
-                Guttify Dashboard
+                Lifechart Dashboard
               </div>
               <div className="text-[11px] font-medium text-slate-500">
                 Gmail Scraper &amp; Dispatch

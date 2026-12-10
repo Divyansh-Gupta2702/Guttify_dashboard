@@ -1,4 +1,4 @@
-# Guttify Dashboard
+# Lifechart Dashboard
 
 A full-stack web service for scraping incoming **Meta Lead Ads** notifications from Gmail, distributing leads to calling agents via Round-Robin, managing agent calls and multi-product orders, confirming/dispatching orders and tracking logistics (`In Transit`, `Delivered`, `RTO`), and monitoring daily, weekly, and monthly targets on a dashboard.
 

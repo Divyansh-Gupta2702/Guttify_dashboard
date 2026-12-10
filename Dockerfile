@@ -20,7 +20,7 @@ RUN apk add --no-cache openssl
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
-ENV DATABASE_URL="file:/app/data/crm.db"
+ENV DATABASE_URL="file:/app/data/lifechart.db"
 ENV AUTO_DB_PUSH=true
 ENV AUTO_DB_SEED=true
 

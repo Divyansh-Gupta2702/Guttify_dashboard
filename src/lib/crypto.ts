@@ -10,7 +10,7 @@ function getEncryptionKey(): Buffer {
   const raw =
     configured ||
     process.env.AUTH_SECRET?.trim() ||
-    "dev-meta-leads-crm-secret-change-in-production-32chars";
+    "dev-lifechart-dashboard-secret-change-in-production-32chars";
   return crypto.createHash("sha256").update(raw).digest();
 }
 

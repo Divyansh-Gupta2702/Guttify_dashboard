@@ -1,18 +1,18 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: meta-leads-crm-postgres
+    container_name: lifechart-dashboard-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-postgres}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}"
-      POSTGRES_DB: "${POSTGRES_DB:-meta_leads_crm}"
+      POSTGRES_DB: "${POSTGRES_DB:-lifechart_dashboard}"
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-meta_leads_crm}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-lifechart_dashboard}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -24,8 +24,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: meta-leads-crm:latest
-    container_name: meta-leads-crm
+    image: lifechart-dashboard:latest
+    container_name: lifechart-dashboard
     restart: unless-stopped
     # Note: Bridge port mapping NATs incoming traffic to Docker's gateway IP (e.g. 172.18.0.1).
     # On Linux hosts, to detect each agent's real LAN IP during signup, remove `ports:` and enable:
@@ -36,7 +36,7 @@ services:
       NODE_ENV: production
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
-      DATABASE_URL: "postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-meta_leads_crm}?schema=public"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-lifechart_dashboard}?schema=public"
       ENCRYPTION_KEY: "${ENCRYPTION_KEY:-}"
       AUTO_DB_PUSH: "${AUTO_DB_PUSH:-true}"
       AUTO_DB_SEED: "${AUTO_DB_SEED:-true}"
@@ -60,7 +60,7 @@ services:
       INTERNAL_CRON_SECRET: "${INTERNAL_CRON_SECRET:-}"
       HOST_LAN_IP: "${HOST_LAN_IP:-}"
     volumes:
-      - crm_data:/app/data
+      - lifechart_data:/app/data
     healthcheck:
       test:
         [
@@ -75,5 +75,5 @@ services:
       retries: 3
 
 volumes:
-  crm_data:
+  lifechart_data:
   postgres_data:

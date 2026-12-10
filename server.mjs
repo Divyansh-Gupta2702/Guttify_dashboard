@@ -12,7 +12,7 @@ const hostname = process.env.HOSTNAME || "0.0.0.0";
 
 const KNOWN_WEAK_SECRETS = new Set([
   "change-this-to-a-long-random-secret",
-  "dev-meta-leads-crm-secret-change-in-production-32chars",
+  "dev-lifechart-dashboard-secret-change-in-production-32chars",
   "replace-with-a-long-random-secret",
 ]);
 
@@ -140,7 +140,7 @@ app.prepare().then(() => {
   let syncTimer = null;
 
   server.listen(port, hostname, () => {
-    console.log(`> MetaLeads CRM ready on http://${hostname}:${port}`);
+    console.log(`> Lifechart Dashboard ready on http://${hostname}:${port}`);
     for (const ip of getPrivateLanIps()) {
       console.log(`> Private LAN URL for Agents: http://${ip}:${port}/login`);
     }
@@ -165,7 +165,7 @@ app.prepare().then(() => {
   });
 
   const shutdown = async (signal) => {
-    console.log(`> Received ${signal}, shutting down Guttify Dashboard...`);
+    console.log(`> Received ${signal}, shutting down Lifechart Dashboard...`);
     if (syncTimer) {
       clearInterval(syncTimer);
       syncTimer = null;
