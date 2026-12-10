@@ -11,6 +11,7 @@ const patchAgentSchema = z.object({
   isActive: z.boolean().optional(),
   name: z.string().trim().min(2).max(100).optional(),
   registeredIp: z.string().trim().min(3).max(64).nullable().optional(),
+  reassignOpenLeadsTo: z.string().nullable().optional(),
   approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED", "LEFT"]).optional(),
   leadsAllowed: z.number().int().min(0).max(100_000).nullable().optional(),
   dailyTargetAmount: z.number().min(0).max(10_000_000).optional(),
@@ -64,6 +65,38 @@ export async function GET(
     return NextResponse.json({ error: "Agent not found" }, { status: 404 });
   }
 
+  const [recentLeadsRes, recentOrdersRes] = await Promise.all([
+    query<{
+      id: string;
+      customerName: string;
+      phone: string | null;
+      status: string;
+      createdAt: Date;
+    }>(
+      `SELECT "id", "customerName", "phone", "status", "createdAt"
+       FROM "Lead"
+       WHERE "assignedAgentId" = $1
+       ORDER BY "createdAt" DESC
+       LIMIT 10`,
+      [id]
+    ),
+    query<{
+      id: string;
+      orderNumber: string | null;
+      customerName: string;
+      amount: number;
+      status: string;
+      createdAt: Date;
+    }>(
+      `SELECT "id", "orderNumber", "customerName", "amount", "status", "createdAt"
+       FROM "Order"
+       WHERE "agentId" = $1
+       ORDER BY "createdAt" DESC
+       LIMIT 10`,
+      [id]
+    ),
+  ]);
+
   return NextResponse.json({
     agent: {
       ...agent,
@@ -73,6 +106,8 @@ export async function GET(
         assignedLeads: agent.assignedLeadsCount,
         submittedOrders: agent.submittedOrdersCount,
       },
+      recentLeads: recentLeadsRes.rows,
+      recentOrders: recentOrdersRes.rows,
     },
   });
 }
@@ -278,6 +313,16 @@ export async function PATCH(
         params
       );
       const updated = updatedRes.rows[0];
+
+      if (parsed.data.reassignOpenLeadsTo !== undefined) {
+        await tx.query(
+          `UPDATE "Lead"
+           SET "assignedAgentId" = $1, "updatedAt" = NOW()
+           WHERE "assignedAgentId" = $2
+             AND "status" NOT IN ('CONVERTED', 'LOST', 'CLOSED')`,
+          [parsed.data.reassignOpenLeadsTo, id]
+        );
+      }
 
       const { assignedCount } = await distributeUnassignedLeads(tx);
       return {

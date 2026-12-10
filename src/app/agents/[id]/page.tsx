@@ -13,6 +13,29 @@ import {
 } from "lucide-react";
 import { AppShell, type ClientUser } from "@/components/AppShell";
 
+interface RecentLead {
+  id: string;
+  customerName: string;
+  phone: string | null;
+  status: string;
+  createdAt: string;
+}
+
+interface RecentOrder {
+  id: string;
+  orderNumber: string | null;
+  customerName: string;
+  amount: number;
+  status: string;
+  createdAt: string;
+}
+
+interface AgentOption {
+  id: string;
+  name: string;
+  approvalStatus: string;
+}
+
 interface AgentDetail {
   id: string;
   name: string;
@@ -27,6 +50,8 @@ interface AgentDetail {
   dailyTargetAmount: number;
   monthlyTargetAmount: number;
   _count: { assignedLeads: number; submittedOrders: number };
+  recentLeads?: RecentLead[];
+  recentOrders?: RecentOrder[];
 }
 
 function AgentProfileContent({ user }: { user: ClientUser }) {
@@ -47,11 +72,16 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
   const [monthlyTarget, setMonthlyTarget] = useState("150000");
   const [ipInput, setIpInput] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [otherAgents, setOtherAgents] = useState<AgentOption[]>([]);
+  const [reassignTarget, setReassignTarget] = useState<string>("");
 
   const loadAgent = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/agents/${agentId}`, { cache: "no-store" });
+      const [res, listRes] = await Promise.all([
+        fetch(`/api/agents/${agentId}`, { cache: "no-store" }),
+        fetch("/api/agents", { cache: "no-store" }),
+      ]);
       if (res.ok) {
         const json = await res.json();
         const a: AgentDetail = json.agent;
@@ -66,6 +96,13 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
         setIpInput(a.registeredIp ?? "");
       } else {
         setAgent(null);
+      }
+      if (listRes.ok) {
+        const listJson = await listRes.json();
+        const activeOthers = (listJson.agents ?? []).filter(
+          (a: AgentOption) => a.id !== agentId && a.approvalStatus === "APPROVED"
+        );
+        setOtherAgents(activeOthers);
       }
     } finally {
       setLoading(false);
@@ -271,14 +308,22 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
           ) : (
             <button
               type="button"
-              disabled={saving}
+              disabled={
+                saving ||
+                (agent.approvalStatus === "LEFT" && !agent.registeredIp)
+              }
+              title={
+                agent.approvalStatus === "LEFT" && !agent.registeredIp
+                  ? "Assign a new IP address before approving this returning agent"
+                  : "Approve and activate agent"
+              }
               onClick={() =>
                 patchAgent(
                   { approvalStatus: "APPROVED" },
                   `${agent.name} approved and activated.`
                 )
               }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <UserCheck className="h-3.5 w-3.5" /> Approve
             </button>
@@ -297,6 +342,14 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
             )}
         </div>
       </div>
+
+      {agent.approvalStatus === "LEFT" && !agent.registeredIp && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          This returning agent has no IP address assigned (their previous IP was
+          taken). Assign a new private IP address below before clicking{" "}
+          <strong>Approve</strong>.
+        </div>
+      )}
 
       {toast && (
         <div
@@ -423,6 +476,115 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
               </button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <h2 className="text-base font-bold text-slate-900">
+          Reassign Open Leads
+        </h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Move all open leads (not Converted, Lost, or Closed) from {agent.name}{" "}
+          to another active agent or back to the Round-Robin pool.
+        </p>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <select
+            value={reassignTarget}
+            onChange={(e) => setReassignTarget(e.target.value)}
+            className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
+          >
+            <option value="">Unassign back to Round-Robin Pool</option>
+            {otherAgents.map((other) => (
+              <option key={other.id} value={other.id}>
+                Assign to {other.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() =>
+              patchAgent(
+                {
+                  reassignOpenLeadsTo:
+                    reassignTarget === "" ? null : reassignTarget,
+                },
+                reassignTarget === ""
+                  ? "Open leads unassigned back to the pool."
+                  : "Open leads reassigned."
+              )
+            }
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            Reassign Open Leads
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div className="border-b border-slate-100 px-5 py-3">
+            <h2 className="text-sm font-bold text-slate-900">
+              Recent Leads ({agent.recentLeads?.length ?? 0})
+            </h2>
+          </div>
+          {!agent.recentLeads || agent.recentLeads.length === 0 ? (
+            <div className="p-5 text-xs text-slate-500">No leads assigned.</div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {agent.recentLeads.map((lead) => (
+                <div
+                  key={lead.id}
+                  className="flex items-center justify-between px-5 py-3 text-xs"
+                >
+                  <div>
+                    <div className="font-semibold text-slate-900">
+                      {lead.customerName}
+                    </div>
+                    <div className="text-slate-500">{lead.phone ?? "No phone"}</div>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                    {lead.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div className="border-b border-slate-100 px-5 py-3">
+            <h2 className="text-sm font-bold text-slate-900">
+              Recent Orders ({agent.recentOrders?.length ?? 0})
+            </h2>
+          </div>
+          {!agent.recentOrders || agent.recentOrders.length === 0 ? (
+            <div className="p-5 text-xs text-slate-500">
+              No orders submitted.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {agent.recentOrders.map((order) => (
+                <div
+                  key={order.id}
+                  className="flex items-center justify-between px-5 py-3 text-xs"
+                >
+                  <div>
+                    <div className="font-semibold text-slate-900">
+                      {order.customerName}
+                    </div>
+                    <div className="text-slate-500">
+                      {order.orderNumber ?? order.id.slice(0, 8)} • ₹
+                      {order.amount.toLocaleString("en-IN")}
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                    {order.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
