@@ -15,7 +15,7 @@ import { AppShell, type ClientUser } from "@/components/AppShell";
 
 interface RecentLead {
   id: string;
-  customerName: string;
+  name: string;
   phone: string | null;
   status: string;
   createdAt: string;
@@ -23,9 +23,8 @@ interface RecentLead {
 
 interface RecentOrder {
   id: string;
-  orderNumber: string | null;
-  customerName: string;
-  amount: number;
+  productName: string;
+  totalAmount: number;
   status: string;
   createdAt: string;
 }
@@ -539,7 +538,7 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
                 >
                   <div>
                     <div className="font-semibold text-slate-900">
-                      {lead.customerName}
+                      {lead.name}
                     </div>
                     <div className="text-slate-500">{lead.phone ?? "No phone"}</div>
                   </div>
@@ -571,11 +570,11 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
                 >
                   <div>
                     <div className="font-semibold text-slate-900">
-                      {order.customerName}
+                      {order.productName}
                     </div>
                     <div className="text-slate-500">
-                      {order.orderNumber ?? order.id.slice(0, 8)} • ₹
-                      {order.amount.toLocaleString("en-IN")}
+                      {order.id.slice(0, 8)} • ₹
+                      {order.totalAmount.toLocaleString("en-IN")}
                     </div>
                   </div>
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">

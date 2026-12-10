@@ -68,12 +68,12 @@ export async function GET(
   const [recentLeadsRes, recentOrdersRes] = await Promise.all([
     query<{
       id: string;
-      customerName: string;
+      name: string;
       phone: string | null;
       status: string;
       createdAt: Date;
     }>(
-      `SELECT "id", "customerName", "phone", "status", "createdAt"
+      `SELECT "id", "name", "phone", "status", "createdAt"
        FROM "Lead"
        WHERE "assignedAgentId" = $1
        ORDER BY "createdAt" DESC
@@ -82,13 +82,12 @@ export async function GET(
     ),
     query<{
       id: string;
-      orderNumber: string | null;
-      customerName: string;
-      amount: number;
+      productName: string;
+      totalAmount: number;
       status: string;
       createdAt: Date;
     }>(
-      `SELECT "id", "orderNumber", "customerName", "amount", "status", "createdAt"
+      `SELECT "id", "productName", "totalAmount", "status", "createdAt"
        FROM "Order"
        WHERE "agentId" = $1
        ORDER BY "createdAt" DESC
