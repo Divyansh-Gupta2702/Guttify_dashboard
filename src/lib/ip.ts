@@ -72,10 +72,14 @@ export function getClientIpFromRequest(request: Request): string {
     return socketIp;
   }
 
-  const forwarded = [
-    ...parseIpList(request.headers.get("x-forwarded-for")),
-    ...parseIpList(request.headers.get("x-real-ip")),
-  ];
+  // Nginx overwrites X-Real-IP with its socket peer address. Prefer that
+  // single trusted value so a local reverse proxy does not make every visitor
+  // appear to come from 127.0.0.1, and so client-supplied X-Forwarded-For
+  // entries cannot override it.
+  const realIp = parseIpList(request.headers.get("x-real-ip"))[0];
+  if (realIp && !isLoopbackIp(realIp)) return realIp;
+
+  const forwarded = parseIpList(request.headers.get("x-forwarded-for"));
 
   const forwardedLan = forwarded.find((ip) => isPrivateLanIp(ip));
   if (forwardedLan) return forwardedLan;
@@ -89,10 +93,10 @@ export function getClientIpFromRequest(request: Request): string {
   if (socketLan) return socketLan;
 
   const candidates = [...forwarded, ...socket];
-  const loopback = candidates.find((ip) => isLoopbackIp(ip));
-  if (loopback) return loopback;
+  const remote = candidates.find((ip) => !isLoopbackIp(ip));
+  if (remote) return remote;
 
-  return candidates[0] ?? "127.0.0.1";
+  return candidates.find((ip) => isLoopbackIp(ip)) ?? "127.0.0.1";
 }
 
 export function isHttpsRequest(request: Request): boolean {
