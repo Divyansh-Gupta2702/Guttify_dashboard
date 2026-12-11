@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/http";
-import { getClientIpFromRequest, isPrivateOrLoopbackIp } from "@/lib/ip";
+import { getClientIpFromRequest } from "@/lib/ip";
 import { query, queryOne } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const agentResetSchema = z.object({
+  name: z.string().trim().min(2, "Agent name is required."),
   newPassword: z
     .string()
     .min(6, "New password must be at least 6 characters.")
@@ -45,29 +46,20 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!isPrivateOrLoopbackIp(clientIp)) {
-      return NextResponse.json(
-        {
-          error: `Public IP (${clientIp}) is not allowed. Agents must connect over the private network.`,
-        },
-        { status: 403 }
-      );
-    }
-
     const agent = await queryOne<{
       id: string;
       name: string;
       role: string;
       approvalStatus: string;
     }>(
-      `SELECT "id", "name", "role", "approvalStatus" FROM "User" WHERE "registeredIp" = $1`,
-      [clientIp]
+      `SELECT "id", "name", "role", "approvalStatus" FROM "User" WHERE LOWER("name") = LOWER($1)`,
+      [parsed.data.name]
     );
 
     if (!agent || agent.role !== "AGENT") {
       return NextResponse.json(
         {
-          error: `No agent account found for IP ${clientIp}. Use Agent Sign Up (IP) to create one.`,
+          error: `No agent account found for "${parsed.data.name}". Use Agent Sign Up to create one.`,
         },
         { status: 404 }
       );
@@ -108,7 +100,7 @@ export async function POST(request: Request) {
     );
 
     return NextResponse.json({
-      message: `Password reset request submitted for ${agent.name} (${clientIp}). Ask your Manager to approve it in Settings.`,
+      message: `Password reset request submitted for ${agent.name}. Ask your Manager to approve it in Settings.`,
     });
   } catch (error) {
     console.error("Agent forgot-password error:", error);

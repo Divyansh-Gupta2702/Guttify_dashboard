@@ -376,7 +376,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: agentName.trim() || undefined,
-        registeredIp: agentIp,
         password: agentPassword,
         leadsAllowed:
           agentLeadsAllowed.trim() === "" ? null : Number(agentLeadsAllowed),
@@ -963,10 +962,12 @@ function SettingsContent({ user }: { user: ClientUser }) {
                     {agent.name}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                    <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700">
-                      <Globe className="h-3 w-3" />
-                      {agent.registeredIp || "Unknown IP"}
-                    </span>
+                    {agent.registeredIp && (
+                      <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700">
+                        <Globe className="h-3 w-3" />
+                        {agent.registeredIp}
+                      </span>
+                    )}
                     <span>
                       Requested{" "}
                       {agent.passwordResetRequestedAt
@@ -1021,10 +1022,12 @@ function SettingsContent({ user }: { user: ClientUser }) {
                     {agent.name}
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-600">
-                    <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700">
-                      <Globe className="h-3 w-3" />
-                      {agent.registeredIp || "Unknown IP"}
-                    </span>
+                    {agent.registeredIp && (
+                      <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700">
+                        <Globe className="h-3 w-3" />
+                        {agent.registeredIp}
+                      </span>
+                    )}
                     <span>Awaiting Manager approval</span>
                   </div>
                 </div>
@@ -1156,11 +1159,12 @@ function SettingsContent({ user }: { user: ClientUser }) {
           </div>
           <input
             type="text"
+            value={agentName}
+            onChange={(e) => setAgentName(e.target.value)}
             required
-            value={agentIp}
-            onChange={(e) => setAgentIp(e.target.value)}
-            placeholder="Private IP (e.g. 192.168.1.25)"
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500"
+            minLength={2}
+            placeholder="Agent Name"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
           />
           <input
             type="password"
@@ -1169,15 +1173,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
             value={agentPassword}
             onChange={(e) => setAgentPassword(e.target.value)}
             placeholder="Initial Password (min 6 chars)"
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-          />
-          <input
-            type="text"
-            value={agentName}
-            onChange={(e) => setAgentName(e.target.value)}
-            required
-            minLength={2}
-            placeholder="Agent Name"
             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
           />
           <div className="grid grid-cols-2 gap-2">

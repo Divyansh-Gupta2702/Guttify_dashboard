@@ -347,10 +347,7 @@ export async function PATCH(
             .reduce((sum, item) => sum + item.lineTotal, 0)
             .toFixed(2)
         );
-        const finalAmount =
-          order.totalAmount && order.totalAmount > 0
-            ? Number(order.totalAmount.toFixed(2))
-            : computedAmount;
+        const finalAmount = computedAmount;
 
         if (finalAmount <= 0) {
           throw new Error("Order total amount must be greater than 0.");

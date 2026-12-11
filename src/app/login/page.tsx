@@ -169,7 +169,7 @@ export default function LoginPage() {
         setSuccessMsg(data.message);
         setRegName("");
         setRegPassword("");
-        setIdentifier(data.user.registeredIp || detectedIp);
+        setIdentifier(data.user.name || regName.trim());
         setPassword("");
         await refreshMyIp();
       }
@@ -189,7 +189,7 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/agent-forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ newPassword: agentResetPassword }),
+        body: JSON.stringify({ name: identifier.trim(), newPassword: agentResetPassword }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -438,7 +438,7 @@ export default function LoginPage() {
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <UserPlus className="h-3.5 w-3.5" /> Agent Sign Up (IP)
+              <UserPlus className="h-3.5 w-3.5" /> Agent Sign Up
             </button>
           </div>
         )}
@@ -461,18 +461,8 @@ export default function LoginPage() {
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700">
-                  Email or IP Address
+                  Email or Name
                 </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIdentifier(detectedIp);
-                    setPassword("");
-                  }}
-                  className="text-[11px] font-semibold text-indigo-600 hover:underline"
-                >
-                  Use My IP ({detectedIp})
-                </button>
               </div>
               <div className="relative">
                 <Globe className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
@@ -482,7 +472,7 @@ export default function LoginPage() {
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                  placeholder="192.168.1.25 or tech@lifechart.com"
+                  placeholder="Agent Name or tech@lifechart.com"
                 />
               </div>
             </div>
@@ -542,17 +532,8 @@ export default function LoginPage() {
         ) : mode === "REGISTER" ? (
           <form onSubmit={handleRegisterSubmit} className="space-y-4">
             <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs">
-              <div className="flex items-center justify-between font-semibold text-indigo-950">
-                <span className="flex items-center gap-1.5">
-                  <Globe className="h-3.5 w-3.5 text-indigo-600" />
-                  {isPrivateLan ? "Detected Private IP" : "Detected IP"}
-                </span>
-                <span className="rounded-md bg-white px-2 py-0.5 font-mono text-xs font-bold text-indigo-700 shadow-2xs">
-                  {detectedIp}
-                </span>
-              </div>
-              <p className="mt-1.5 text-[11px] text-indigo-800/80">
-                Your agent account will be bound to this private IP address. A Manager must approve your account before you can sign in and receive leads.
+              <p className="text-[11px] text-indigo-800/80">
+                Your agent account will be created with this name. A Manager must approve your account before you can sign in and receive leads.
               </p>
               {!isPrivateLan && serverPrivateIps.length > 0 && (
                 <div className="mt-2 rounded-md border border-indigo-200 bg-white/90 px-2.5 py-1.5 text-[11px] text-indigo-900">
@@ -638,7 +619,7 @@ export default function LoginPage() {
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                Agent (Private IP)
+                Agent
               </button>
               <button
                 type="button"
@@ -660,28 +641,9 @@ export default function LoginPage() {
             {resetTab === "AGENT" ? (
               <form onSubmit={handleAgentResetSubmit} className="space-y-4">
                 <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs">
-                  <div className="flex items-center justify-between font-semibold text-indigo-950">
-                    <span className="flex items-center gap-1.5">
-                      <Globe className="h-3.5 w-3.5 text-indigo-600" />
-                      {isPrivateLan ? "Detected Private IP" : "Detected IP"}
-                    </span>
-                    <span className="rounded-md bg-white px-2 py-0.5 font-mono text-xs font-bold text-indigo-700 shadow-2xs">
-                      {detectedIp}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-[11px] text-indigo-800/80">
-                    Submit a new password from your registered private IP. Your Manager will approve the reset in Settings.
+                  <p className="text-[11px] text-indigo-800/80">
+                    Enter your agent name in the sign-in field above, then submit a new password here. Your Manager will approve the reset in Settings.
                   </p>
-                  {ipAccountStatus ? (
-                    <div className="mt-2 rounded-md bg-white/90 px-2.5 py-1.5 text-[11px] font-medium text-slate-800">
-                      Account: <strong>{ipAccountStatus.name}</strong> (
-                      {ipAccountStatus.approvalStatus})
-                    </div>
-                  ) : (
-                    <div className="mt-2 rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
-                      No agent account found for {detectedIp}.
-                    </div>
-                  )}
                 </div>
 
                 <div>

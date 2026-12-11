@@ -69,7 +69,7 @@ const createAgentSchema = z.object({
     .trim()
     .min(2, "Agent name must be at least 2 characters.")
     .max(100, "Agent name must be at most 100 characters."),
-  registeredIp: z.string().trim().min(1, "IP address is required.").max(64),
+  registeredIp: z.string().trim().max(64).optional().nullable(),
   password: z
     .string()
     .min(6, "Password must be at least 6 characters.")
@@ -98,33 +98,19 @@ export async function POST(request: Request) {
     );
   }
 
-  const registeredIp = normalizeIp(parsed.data.registeredIp);
-  if (!isPrivateOrLoopbackIp(registeredIp)) {
-    return NextResponse.json(
-      {
-        error:
-          "Enter a valid private IPv4 address (192.168.x.x, 10.x.x.x, 172.16-31.x.x, or 127.0.0.1).",
-      },
-      { status: 400 }
-    );
-  }
+  const registeredIp = parsed.data.registeredIp
+    ? normalizeIp(parsed.data.registeredIp)
+    : null;
 
   const existing = await queryOne<{ id: string; approvalStatus: string }>(
-    `SELECT "id", "approvalStatus" FROM "User" WHERE "registeredIp" = $1`,
-    [registeredIp]
+    `SELECT "id", "approvalStatus" FROM "User" WHERE LOWER("name") = LOWER($1)`,
+    [parsed.data.name.trim()]
   );
-  if (existing) {
-    if (existing.approvalStatus === "LEFT") {
-      await query(
-        `UPDATE "User" SET "registeredIp" = NULL, "updatedAt" = NOW() WHERE "id" = $1`,
-        [existing.id]
-      );
-    } else {
-      return NextResponse.json(
-        { error: `An agent with IP ${registeredIp} already exists.` },
-        { status: 409 }
-      );
-    }
+  if (existing && existing.approvalStatus !== "LEFT") {
+    return NextResponse.json(
+      { error: `An agent named "${parsed.data.name.trim()}" already exists.` },
+      { status: 409 }
+    );
   }
 
   const name = parsed.data.name.trim();

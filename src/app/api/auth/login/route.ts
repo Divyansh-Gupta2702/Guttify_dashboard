@@ -99,15 +99,15 @@ export async function POST(request: Request) {
         }>(
           `SELECT "id", "name", "email", "registeredIp", "passwordHash", "role", "approvalStatus", "isActive", "pausedByManager", "tokenVersion"
            FROM "User"
-           WHERE "registeredIp" = $1
+           WHERE LOWER("name") = LOWER($1)
            ORDER BY CASE WHEN "approvalStatus" = 'APPROVED' THEN 0 WHEN "approvalStatus" = 'PENDING' THEN 1 ELSE 2 END
            LIMIT 1`,
-          [normalizeIp(rawIdentifier)]
+          [rawIdentifier]
         );
 
     if (!user) {
       return NextResponse.json(
-        { error: "Invalid email/IP address or password." },
+        { error: "Invalid email/name or password." },
         { status: 401 }
       );
     }
@@ -115,7 +115,7 @@ export async function POST(request: Request) {
     const valid = await verifyPassword(parsed.data.password, user.passwordHash);
     if (!valid) {
       return NextResponse.json(
-        { error: "Invalid email/IP address or password." },
+        { error: "Invalid email/name or password." },
         { status: 401 }
       );
     }

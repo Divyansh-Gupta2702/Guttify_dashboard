@@ -307,15 +307,8 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
           ) : (
             <button
               type="button"
-              disabled={
-                saving ||
-                (agent.approvalStatus === "LEFT" && !agent.registeredIp)
-              }
-              title={
-                agent.approvalStatus === "LEFT" && !agent.registeredIp
-                  ? "Assign a new IP address before approving this returning agent"
-                  : "Approve and activate agent"
-              }
+              disabled={saving}
+              title="Approve and activate agent"
               onClick={() =>
                 patchAgent(
                   { approvalStatus: "APPROVED" },
@@ -341,14 +334,6 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
             )}
         </div>
       </div>
-
-      {agent.approvalStatus === "LEFT" && !agent.registeredIp && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          This returning agent has no IP address assigned (their previous IP was
-          taken). Assign a new private IP address below before clicking{" "}
-          <strong>Approve</strong>.
-        </div>
-      )}
 
       {toast && (
         <div
@@ -422,34 +407,6 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
 
         <div className="space-y-6">
           <form
-            onSubmit={handleSaveIp}
-            className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
-          >
-            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <Globe className="h-4 w-4 text-indigo-600" />
-              IP Address Assignment
-            </h2>
-            <p className="text-xs text-slate-500">
-              Reassign a new private IPv4 address (e.g. 192.168.x.x) if this
-              agent is returning and their old IP was assigned to someone else.
-            </p>
-            <input
-              type="text"
-              value={ipInput}
-              onChange={(e) => setIpInput(e.target.value)}
-              placeholder="e.g. 192.168.1.25"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500"
-            />
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
-              <Save className="h-3.5 w-3.5" /> Update IP Address
-            </button>
-          </form>
-
-          <form
             onSubmit={handleResetPassword}
             className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
           >
@@ -475,48 +432,48 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
               </button>
             </div>
           </form>
-        </div>
-      </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="text-base font-bold text-slate-900">
-          Reassign Open Leads
-        </h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Move all open leads (not Converted, Lost, or Closed) from {agent.name}{" "}
-          to another active agent or back to the Round-Robin pool.
-        </p>
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <select
-            value={reassignTarget}
-            onChange={(e) => setReassignTarget(e.target.value)}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
-          >
-            <option value="">Unassign back to Round-Robin Pool</option>
-            {otherAgents.map((other) => (
-              <option key={other.id} value={other.id}>
-                Assign to {other.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() =>
-              patchAgent(
-                {
-                  reassignOpenLeadsTo:
-                    reassignTarget === "" ? null : reassignTarget,
-                },
-                reassignTarget === ""
-                  ? "Open leads unassigned back to the pool."
-                  : "Open leads reassigned."
-              )
-            }
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-          >
-            Reassign Open Leads
-          </button>
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <h2 className="text-base font-bold text-slate-900">
+              Reassign Open Leads
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Move all open leads (not Converted, Lost, or Closed) from {agent.name}{" "}
+              to another active agent or back to the Round-Robin pool.
+            </p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <select
+                value={reassignTarget}
+                onChange={(e) => setReassignTarget(e.target.value)}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
+              >
+                <option value="">Unassign back to Round-Robin Pool</option>
+                {otherAgents.map((other) => (
+                  <option key={other.id} value={other.id}>
+                    Assign to {other.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() =>
+                  patchAgent(
+                    {
+                      reassignOpenLeadsTo:
+                        reassignTarget === "" ? null : reassignTarget,
+                    },
+                    reassignTarget === ""
+                      ? "Open leads unassigned back to the pool."
+                      : "Open leads reassigned."
+                  )
+                }
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                Reassign Open Leads
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/http";
-import { getClientIpFromRequest, isPrivateOrLoopbackIp } from "@/lib/ip";
+import { getClientIpFromRequest } from "@/lib/ip";
 import { generateId, query, queryOne } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -46,15 +46,6 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!isPrivateOrLoopbackIp(clientIp)) {
-      return NextResponse.json(
-        {
-          error: `Public IP (${clientIp}) is not allowed. Agents must connect over the private network (192.168.x.x, 10.x.x.x, or 172.16-31.x.x).`,
-        },
-        { status: 403 }
-      );
-    }
-
     const existing = await queryOne<{
       id: string;
       name: string;
@@ -62,9 +53,9 @@ export async function POST(request: Request) {
     }>(
       `SELECT "id", "name", "approvalStatus"
        FROM "User"
-       WHERE "registeredIp" = $1
+       WHERE LOWER("name") = LOWER($1)
          AND "approvalStatus" IN ('APPROVED', 'PENDING')`,
-      [clientIp]
+      [parsed.data.name]
     );
 
     if (existing) {
@@ -72,8 +63,8 @@ export async function POST(request: Request) {
         {
           error:
             existing.approvalStatus === "PENDING"
-              ? `An agent account (${existing.name}) for IP ${clientIp} is already waiting for Manager approval.`
-              : `An agent account (${existing.name}) already exists for IP ${clientIp}. Sign in with your IP address and password.`,
+              ? `An agent account (${existing.name}) is already waiting for Manager approval.`
+              : `An agent account (${existing.name}) already exists. Sign in with your name and password.`,
         },
         { status: 409 }
       );
@@ -90,7 +81,7 @@ export async function POST(request: Request) {
       `INSERT INTO "User" (
          "id", "name", "email", "registeredIp", "lastLoginIp", "passwordHash",
          "role", "approvalStatus", "isActive", "createdAt", "updatedAt"
-       ) VALUES ($1, $2, NULL, $3, $3, $4, 'AGENT', 'PENDING', false, NOW(), NOW())
+       ) VALUES ($1, $2, NULL, NULL, $3, $4, 'AGENT', 'PENDING', false, NOW(), NOW())
        RETURNING "id", "name", "registeredIp", "approvalStatus"`,
       [generateId(), parsed.data.name, clientIp, passwordHash]
     );
@@ -98,7 +89,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         user,
-        message: `Account created for IP ${clientIp}. Pending Manager approval before you can sign in and receive Round-Robin leads.`,
+        message: `Account created for ${parsed.data.name}. Pending Manager approval before you can sign in and receive Round-Robin leads.`,
       },
       { status: 201 }
     );
