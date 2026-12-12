@@ -173,7 +173,10 @@ export async function getDashboardAnalytics(
       }>(
         `SELECT l."id", l."status", l."assignedAgentId", l."receivedAt", o."status" AS "orderStatus"
          FROM "Lead" l
-         LEFT JOIN "Order" o ON o."leadId" = l."id"
+         LEFT JOIN LATERAL (
+           SELECT "status" FROM "Order" WHERE "leadId" = l."id"
+           ORDER BY "createdAt" DESC LIMIT 1
+         ) o ON true
          ${leadWhereSql}`,
         leadParams
       ),

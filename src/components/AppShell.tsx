@@ -17,7 +17,7 @@ import {
   Users,
 } from "lucide-react";
 
-import type { UserRole } from "@/lib/constants";
+import { USER_ROLE_LABELS, type UserRole } from "@/lib/constants";
 
 export interface ClientUser {
   userId: string;
@@ -63,7 +63,7 @@ export function AppShell({
   }, [router]);
 
   useEffect(() => {
-    if (!user || user.role !== "AGENT") return;
+    if (!user || user.role === "ADMIN") return;
 
     let cancelled = false;
 
@@ -151,16 +151,28 @@ export function AppShell({
     { href: "/", label: "Dashboard", icon: BarChart3, show: true },
     {
       href: "/leads",
-      label: user.role === "ADMIN" ? "Leads & Scraping" : "My Call Queue",
-      icon: user.role === "ADMIN" ? Inbox : PhoneCall,
-      show: true,
+      label:
+        user.role === "ADMIN"
+          ? "Leads & Scraping"
+          : user.role === "TEAM_LEAD"
+            ? "Leads"
+            : "My Call Queue",
+      icon: user.role === "AGENT" ? PhoneCall : Inbox,
+      show:
+        user.role === "ADMIN" ||
+        user.role === "TEAM_LEAD" ||
+        user.role === "AGENT",
     },
     {
       href: "/orders",
       label:
-        user.role === "ADMIN" || user.role === "TEAM_LEAD"
-          ? "Order Dispatch"
-          : "My Orders",
+        user.role === "AGENT"
+          ? "My Orders"
+          : user.role === "CONFIRMATION_EXECUTIVE"
+            ? "Order Confirmation"
+            : user.role === "LOGISTICS_EXECUTIVE"
+              ? "Logistics"
+              : "Order Dispatch",
       icon: PackageCheck,
       show: true,
     },
@@ -172,13 +184,13 @@ export function AppShell({
     },
     {
       href: "/agents",
-      label: "Agents",
+      label: user.role === "ADMIN" ? "Team" : "Agents",
       icon: Users,
       show: user.role === "ADMIN" || user.role === "TEAM_LEAD",
     },
     {
       href: "/settings",
-      label: "Gmail & Agents",
+      label: "Gmail & Team",
       icon: Settings,
       show: user.role === "ADMIN",
     },
@@ -244,11 +256,7 @@ export function AppShell({
                 {user.name}
               </div>
               <div className="text-[11px] font-medium text-slate-500">
-                {user.role === "ADMIN"
-                  ? "Admin"
-                  : user.role === "TEAM_LEAD"
-                    ? "Team Lead"
-                    : "Calling Agent"}
+                {USER_ROLE_LABELS[user.role] ?? user.role}
               </div>
             </div>
           </div>

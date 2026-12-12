@@ -4,11 +4,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Globe, Search, Users } from "lucide-react";
 import { AppShell, type ClientUser } from "@/components/AppShell";
+import { USER_ROLE_LABELS, type UserRole } from "@/lib/constants";
 
 interface AgentRow {
   id: string;
   name: string;
   email: string | null;
+  role?: string;
   registeredIp: string | null;
   lastLoginIp: string | null;
   approvalStatus: "PENDING" | "APPROVED" | "REJECTED" | "LEFT";
@@ -75,6 +77,9 @@ function AgentsListContent({ user }: { user: ClientUser }) {
   const [statusFilter, setStatusFilter] = useState<
     "ALL" | "APPROVED" | "PENDING" | "LEFT" | "REJECTED"
   >("ALL");
+  const [roleFilter, setRoleFilter] = useState<string>(
+    user.role === "ADMIN" ? "AGENT" : "ALL"
+  );
 
   const loadAgents = useCallback(async () => {
     setLoading(true);
@@ -101,8 +106,13 @@ function AgentsListContent({ user }: { user: ClientUser }) {
     );
   }
 
-  const filtered = agents.filter((agent) => {
+  const visibleAgents = agents.filter((a) => a.approvalStatus !== "REJECTED");
+
+  const filtered = visibleAgents.filter((agent) => {
     if (statusFilter !== "ALL" && agent.approvalStatus !== statusFilter) {
+      return false;
+    }
+    if (roleFilter !== "ALL" && agent.role !== roleFilter) {
       return false;
     }
     const q = search.trim().toLowerCase();
@@ -120,11 +130,12 @@ function AgentsListContent({ user }: { user: ClientUser }) {
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
             <Users className="h-6 w-6 text-indigo-600" />
-            Agents
+            {user.role === "ADMIN" ? "Team" : "Agents"}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            View all agents, their current status, and click any agent to manage
-            targets, IP assignment, or status.
+            {user.role === "ADMIN"
+              ? "View all team accounts, their roles, and click any member to update their profile, targets, or status."
+              : "View all agents, their current status, and click any agent to view targets or status."}
           </p>
         </div>
       </div>
@@ -154,13 +165,41 @@ function AgentsListContent({ user }: { user: ClientUser }) {
           }
           className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
         >
-          <option value="ALL">All Statuses ({agents.length})</option>
+          <option value="ALL">All Statuses ({visibleAgents.length})</option>
           <option value="APPROVED">Approved</option>
           <option value="PENDING">Pending</option>
           <option value="LEFT">Left</option>
-          <option value="REJECTED">Declined</option>
         </select>
       </div>
+
+      {user.role === "ADMIN" && (
+        <div className="flex flex-wrap gap-2">
+          {[
+            { key: "AGENT", label: "Calling Agent" },
+            { key: "CONFIRMATION_EXECUTIVE", label: "Confirmation Executive" },
+            { key: "DISPATCH_EXECUTIVE", label: "Dispatch Executive" },
+            { key: "LOGISTICS_EXECUTIVE", label: "Logistics Executive" },
+            { key: "TEAM_LEAD", label: "Team Lead" },
+          ].map((tab) => {
+            const count = visibleAgents.filter((a) => a.role === tab.key).length;
+            const active = roleFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setRoleFilter(tab.key)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "border-indigo-600 bg-indigo-600 text-white"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {tab.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
         {loading ? (
@@ -184,6 +223,11 @@ function AgentsListContent({ user }: { user: ClientUser }) {
                     <span className="font-semibold text-slate-900">
                       {agent.name}
                     </span>
+                    {agent.role && (
+                      <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                        {USER_ROLE_LABELS[agent.role as UserRole] ?? agent.role}
+                      </span>
+                    )}
                     {getStatusBadge(agent)}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
@@ -192,15 +236,21 @@ function AgentsListContent({ user }: { user: ClientUser }) {
                         <Globe className="h-3 w-3" /> {agent.registeredIp}
                       </span>
                     )}
-                    <span>• {agent._count.assignedLeads} leads</span>
-                    <span>• {agent._count.submittedOrders} orders</span>
-                    <span>
-                      • Daily ₹{agent.dailyTargetAmount.toLocaleString("en-IN")}
-                    </span>
-                    <span>
-                      • Monthly ₹
-                      {agent.monthlyTargetAmount.toLocaleString("en-IN")}
-                    </span>
+                    {agent.role === "AGENT" ? (
+                      <>
+                        <span>• {agent._count.assignedLeads} leads</span>
+                        <span>• {agent._count.submittedOrders} orders</span>
+                        <span>
+                          • Daily ₹{agent.dailyTargetAmount.toLocaleString("en-IN")}
+                        </span>
+                        <span>
+                          • Monthly ₹
+                          {agent.monthlyTargetAmount.toLocaleString("en-IN")}
+                        </span>
+                      </>
+                    ) : (
+                      <span>{agent.email || "Team Account"}</span>
+                    )}
                   </div>
                 </div>
                 <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />

@@ -38,7 +38,12 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSession(["ADMIN", "TEAM_LEAD"]);
+  const auth = await requireSession([
+    "ADMIN",
+    "CONFIRMATION_EXECUTIVE",
+    "DISPATCH_EXECUTIVE",
+    "LOGISTICS_EXECUTIVE",
+  ]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
@@ -66,6 +71,22 @@ export async function PATCH(
   }
 
   const { action, shipmentStatus, courierName, trackingNumber, managerNotes } = parsed.data;
+
+  const role = auth.user.role;
+  const actionAllowed =
+    role === "ADMIN" ||
+    (role === "CONFIRMATION_EXECUTIVE" &&
+      (action === "CONFIRM" || action === "CANCEL")) ||
+    (role === "DISPATCH_EXECUTIVE" && action === "DISPATCH") ||
+    (role === "LOGISTICS_EXECUTIVE" && action === "UPDATE_SHIPMENT");
+
+  if (!actionAllowed) {
+    return NextResponse.json(
+      { error: "You do not have permission to perform this order action." },
+      { status: 403 }
+    );
+  }
+
   const now = new Date();
 
   if (action === "CONFIRM") {
@@ -82,6 +103,9 @@ export async function PATCH(
       [auth.user.userId, now, managerNotes?.trim() || existing.managerNotes, id]
     );
     const order = await fetchOrderWithRelations(pool, id);
+    if (role === "CONFIRMATION_EXECUTIVE" && order) {
+      delete order.trackingNumber;
+    }
     return NextResponse.json({ order });
   }
 
@@ -94,6 +118,12 @@ export async function PATCH(
               ? "Order has already been dispatched."
               : "Cannot dispatch a cancelled order.",
         },
+        { status: 400 }
+      );
+    }
+    if (existing.status !== "CONFIRMED") {
+      return NextResponse.json(
+        { error: "An order must be confirmed before it can be dispatched." },
         { status: 400 }
       );
     }

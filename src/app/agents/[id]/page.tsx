@@ -12,6 +12,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { AppShell, type ClientUser } from "@/components/AppShell";
+import { USER_ROLE_LABELS, type UserRole } from "@/lib/constants";
 
 interface RecentLead {
   id: string;
@@ -39,6 +40,7 @@ interface AgentDetail {
   id: string;
   name: string;
   email: string | null;
+  role?: string;
   registeredIp: string | null;
   lastLoginIp: string | null;
   approvalStatus: "PENDING" | "APPROVED" | "REJECTED" | "LEFT";
@@ -70,6 +72,8 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
   const [dailyTarget, setDailyTarget] = useState("5000");
   const [monthlyTarget, setMonthlyTarget] = useState("150000");
   const [ipInput, setIpInput] = useState("");
+  const [nameInput, setNameInput] = useState("");
+  const [roleInput, setRoleInput] = useState("AGENT");
   const [newPassword, setNewPassword] = useState("");
   const [otherAgents, setOtherAgents] = useState<AgentOption[]>([]);
   const [reassignTarget, setReassignTarget] = useState<string>("");
@@ -93,6 +97,8 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
         setDailyTarget(String(a.dailyTargetAmount ?? 5000));
         setMonthlyTarget(String(a.monthlyTargetAmount ?? 150000));
         setIpInput(a.registeredIp ?? "");
+        setNameInput(a.name ?? "");
+        setRoleInput(a.role ?? "AGENT");
       } else {
         setAgent(null);
       }
@@ -262,77 +268,93 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            {agent._count.assignedLeads} assigned leads •{" "}
-            {agent._count.submittedOrders} submitted orders
-            {agent.registeredIp ? ` • Current IP: ${agent.registeredIp}` : ""}
+            {agent.role && (
+              <span className="font-semibold text-indigo-700">
+                {USER_ROLE_LABELS[agent.role as UserRole] ?? agent.role}
+              </span>
+            )}
+            {agent.role === "AGENT" ? (
+              <>
+                {" • "}
+                {agent._count.assignedLeads} assigned leads •{" "}
+                {agent._count.submittedOrders} submitted orders
+                {agent.registeredIp ? ` • Current IP: ${agent.registeredIp}` : ""}
+              </>
+            ) : agent.email ? (
+              ` • ${agent.email}`
+            ) : null}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {agent.approvalStatus === "APPROVED" ? (
-            <>
+        {user.role === "ADMIN" && agent.role !== "ADMIN" && (
+          <div className="flex flex-wrap items-center gap-2">
+            {agent.approvalStatus === "APPROVED" ? (
+              <>
+                {agent.role === "AGENT" && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      patchAgent(
+                        { isActive: Boolean(agent.pausedByManager) },
+                        agent.pausedByManager
+                          ? "Agent allowed back into the pool."
+                          : "Agent paused."
+                      )
+                    }
+                    className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                      agent.pausedByManager
+                        ? "bg-amber-50 text-amber-800 hover:bg-amber-100"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {agent.pausedByManager ? "Allow in Pool" : "Pause Agent"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    patchAgent(
+                      { approvalStatus: "LEFT" },
+                      `${agent.name} marked as Left.`
+                    )
+                  }
+                  className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                >
+                  Mark Left
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 disabled={saving}
+                title="Approve and activate account"
                 onClick={() =>
                   patchAgent(
-                    { isActive: Boolean(agent.pausedByManager) },
-                    agent.pausedByManager
-                      ? "Agent allowed back into the pool."
-                      : "Agent paused."
+                    { approvalStatus: "APPROVED" },
+                    `${agent.name} approved and activated.`
                   )
                 }
-                className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
-                  agent.pausedByManager
-                    ? "bg-amber-50 text-amber-800 hover:bg-amber-100"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                }`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {agent.pausedByManager ? "Allow in Pool" : "Pause Agent"}
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() =>
-                  patchAgent(
-                    { approvalStatus: "LEFT" },
-                    `${agent.name} marked as Left.`
-                  )
-                }
-                className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200"
-              >
-                Mark Left
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              disabled={saving}
-              title="Approve and activate agent"
-              onClick={() =>
-                patchAgent(
-                  { approvalStatus: "APPROVED" },
-                  `${agent.name} approved and activated.`
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <UserCheck className="h-3.5 w-3.5" /> Approve
-            </button>
-          )}
-          {agent._count.assignedLeads === 0 &&
-            agent._count.submittedOrders === 0 && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleDelete}
-                title="Delete agent"
-                className="rounded-lg border border-rose-200 p-2 text-rose-600 hover:bg-rose-50"
-              >
-                <Trash2 className="h-4 w-4" />
+                <UserCheck className="h-3.5 w-3.5" /> Approve
               </button>
             )}
-        </div>
+            {agent._count.assignedLeads === 0 &&
+              agent._count.submittedOrders === 0 && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleDelete}
+                  title="Delete account"
+                  className="rounded-lg border border-rose-200 p-2 text-rose-600 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+          </div>
+        )}
       </div>
 
       {toast && (
@@ -348,13 +370,76 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <form
-          onSubmit={handleSaveTargets}
-          className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
-        >
-          <h2 className="text-base font-bold text-slate-900">
-            Target Limits
-          </h2>
+        {user.role === "ADMIN" && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await patchAgent(
+                {
+                  name: nameInput.trim(),
+                  ...(agent.role !== "ADMIN" ? { role: roleInput } : {}),
+                },
+                "Profile updated."
+              );
+            }}
+            className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+          >
+            <h2 className="text-base font-bold text-slate-900">
+              Profile &amp; Role
+            </h2>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Full Name
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+              />
+            </div>
+            {agent.role !== "ADMIN" && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Role
+                </label>
+                <select
+                  value={roleInput}
+                  onChange={(e) => setRoleInput(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-indigo-500"
+                >
+                  <option value="AGENT">Calling Agent</option>
+                  <option value="CONFIRMATION_EXECUTIVE">
+                    Confirmation Executive
+                  </option>
+                  <option value="DISPATCH_EXECUTIVE">Dispatch Executive</option>
+                  <option value="LOGISTICS_EXECUTIVE">
+                    Logistics Executive
+                  </option>
+                  <option value="TEAM_LEAD">Team Lead (View Only)</option>
+                </select>
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" /> Save Profile
+            </button>
+          </form>
+        )}
+
+        {agent.role === "AGENT" && (
+          <form
+            onSubmit={handleSaveTargets}
+            className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+          >
+            <h2 className="text-base font-bold text-slate-900">
+              Target Limits
+            </h2>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">
               Leads Allowed (leave blank for no limit)
@@ -404,8 +489,8 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
             <Save className="h-3.5 w-3.5" /> Save Targets
           </button>
         </form>
+        )}
 
-        <div className="space-y-6">
           <form
             onSubmit={handleResetPassword}
             className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -433,51 +518,54 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
             </div>
           </form>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="text-base font-bold text-slate-900">
-              Reassign Open Leads
-            </h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Move all open leads (not Converted, Lost, or Closed) from {agent.name}{" "}
-              to another active agent or back to the Round-Robin pool.
-            </p>
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-              <select
-                value={reassignTarget}
-                onChange={(e) => setReassignTarget(e.target.value)}
-                className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
-              >
-                <option value="">Unassign back to Round-Robin Pool</option>
-                {otherAgents.map((other) => (
-                  <option key={other.id} value={other.id}>
-                    Assign to {other.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() =>
-                  patchAgent(
-                    {
-                      reassignOpenLeadsTo:
-                        reassignTarget === "" ? null : reassignTarget,
-                    },
-                    reassignTarget === ""
-                      ? "Open leads unassigned back to the pool."
-                      : "Open leads reassigned."
-                  )
-                }
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
+          {agent.role === "AGENT" && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+              <h2 className="text-base font-bold text-slate-900">
                 Reassign Open Leads
-              </button>
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Move all open leads (not Converted, Lost, or Closed) from{" "}
+                {agent.name} to another active agent or back to the Round-Robin
+                pool.
+              </p>
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                <select
+                  value={reassignTarget}
+                  onChange={(e) => setReassignTarget(e.target.value)}
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
+                >
+                  <option value="">Unassign back to Round-Robin Pool</option>
+                  {otherAgents.map((other) => (
+                    <option key={other.id} value={other.id}>
+                      Assign to {other.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    patchAgent(
+                      {
+                        reassignOpenLeadsTo:
+                          reassignTarget === "" ? null : reassignTarget,
+                      },
+                      reassignTarget === ""
+                        ? "Open leads unassigned back to the pool."
+                        : "Open leads reassigned."
+                    )
+                  }
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Reassign Open Leads
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
+          )}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      {agent.role === "AGENT" && (
+        <div className="grid gap-6 lg:grid-cols-2">
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="border-b border-slate-100 px-5 py-3">
             <h2 className="text-sm font-bold text-slate-900">
@@ -543,6 +631,7 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

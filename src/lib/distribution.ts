@@ -25,7 +25,10 @@ async function getActiveAgentsWithCounts(db: DbClient): Promise<ActiveAgentRow[]
        )::int AS "assignedLeadsCount"
      FROM "User" u
      LEFT JOIN "Lead" l ON l."assignedAgentId" = u."id"
-     LEFT JOIN "Order" o ON o."leadId" = l."id"
+     LEFT JOIN LATERAL (
+       SELECT "id", "status" FROM "Order" WHERE "leadId" = l."id"
+       ORDER BY "createdAt" DESC LIMIT 1
+     ) o ON true
      WHERE u."role" = 'AGENT'
        AND u."isActive" = true
        AND u."pausedByManager" = false

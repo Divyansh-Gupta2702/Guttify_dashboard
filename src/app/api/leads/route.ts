@@ -40,7 +40,7 @@ export async function GET(request: Request) {
   }
 
   if (hasOrderParam === "false") {
-    conditions.push(`o."id" IS NULL`);
+    conditions.push(`NOT EXISTS (SELECT 1 FROM "Order" o WHERE o."leadId" = l."id")`);
   }
 
   if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
@@ -74,7 +74,10 @@ export async function GET(request: Request) {
               COALESCE(clc."cnt", 0)::int AS "callLogsCount"
        FROM "Lead" l
        LEFT JOIN "User" u ON u."id" = l."assignedAgentId"
-       LEFT JOIN "Order" o ON o."leadId" = l."id"
+       LEFT JOIN LATERAL (
+         SELECT * FROM "Order" WHERE "leadId" = l."id"
+         ORDER BY "createdAt" DESC LIMIT 1
+       ) o ON true
        LEFT JOIN (
          SELECT "leadId", COUNT(*)::int AS "cnt"
          FROM "CallLog"
@@ -88,7 +91,6 @@ export async function GET(request: Request) {
     queryOne<{ count: number }>(
       `SELECT COUNT(*)::int AS "count"
        FROM "Lead" l
-       LEFT JOIN "Order" o ON o."leadId" = l."id"
        ${whereSql}`,
       params
     ),
@@ -120,7 +122,10 @@ export async function GET(request: Request) {
             productName: order_productName,
             quantity: order_quantity,
             totalAmount: order_totalAmount,
-            trackingNumber: order_trackingNumber,
+            ...(auth.user.role === "AGENT" ||
+            auth.user.role === "CONFIRMATION_EXECUTIVE"
+              ? {}
+              : { trackingNumber: order_trackingNumber }),
           }
         : null,
       _count: { callLogs: callLogsCount ?? 0 },

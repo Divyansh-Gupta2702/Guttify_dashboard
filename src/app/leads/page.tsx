@@ -46,7 +46,7 @@ interface LeadListItem {
     productName: string;
     quantity: number;
     totalAmount: number;
-    trackingNumber: string | null;
+    trackingNumber?: string | null;
   } | null;
   _count: { callLogs: number };
 }
@@ -67,11 +67,12 @@ interface LeadDetail extends LeadListItem {
     quantity: number;
     totalAmount: number;
     shippingAddress: string;
+    shippingArea?: string | null;
     shippingCity?: string | null;
     shippingState?: string | null;
     shippingPincode?: string | null;
     courierName: string | null;
-    trackingNumber: string | null;
+    trackingNumber?: string | null;
     items?: Array<{
       id: string;
       productId?: string | null;
@@ -106,6 +107,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
   // Order submission & edit state
   const [showOrderForm, setShowOrderForm] = useState(false);
   const [editingOrder, setEditingOrder] = useState(false);
+  const [addingOrderForLead, setAddingOrderForLead] = useState(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
 
   // Add lead modal
@@ -146,18 +148,29 @@ function LeadsContent({ user }: { user: ClientUser }) {
       fetch("/api/agents").then(async (res) => {
         if (res.ok) {
           const json = await res.json();
-          setAgents(json.agents);
+          setAgents(
+            (json.agents ?? []).filter(
+              (a: { role?: string; approvalStatus?: string }) =>
+                (!a.role || a.role === "AGENT") &&
+                a.approvalStatus === "APPROVED"
+            )
+          );
         }
       });
     }
   }, [user.role]);
 
-  async function openLead(id: string, openOrderInitially = false) {
+  async function openLead(
+    id: string,
+    openOrderInitially = false,
+    addOrderInitially = false
+  ) {
     setSelectedLead(null);
     setDrawerLoading(true);
     setDrawerError(null);
     setShowOrderForm(openOrderInitially);
     setEditingOrder(false);
+    setAddingOrderForLead(addOrderInitially);
     try {
       const res = await fetch(`/api/leads/${id}`);
       if (res.ok) {
@@ -208,7 +221,8 @@ function LeadsContent({ user }: { user: ClientUser }) {
     setDrawerError(null);
     setSavingCall(true);
     const isReorder = selectedLead.order?.status === "CANCELLED";
-    const isEdit = Boolean(selectedLead.order) && !isReorder;
+    const isAdditionalOrder = addingOrderForLead;
+    const isEdit = Boolean(selectedLead.order) && !isReorder && !isAdditionalOrder;
     const summaryLabel = payload.items
       .map((i) => `${i.productName} ×${i.quantity}`)
       .join(", ");
@@ -220,13 +234,19 @@ function LeadsContent({ user }: { user: ClientUser }) {
         callNotes:
           callNotes ||
           `${
-            isReorder
-              ? "Order reordered"
-              : isEdit
-              ? "Order details updated"
-              : "Order placed"
+            isAdditionalOrder
+              ? "Additional order placed"
+              : isReorder
+                ? "Order reordered"
+                : isEdit
+                  ? "Order details updated"
+                  : "Order placed"
           }: ${summaryLabel}`,
         order: payload,
+        ...(!isAdditionalOrder && selectedLead.order
+          ? { orderId: selectedLead.order.id }
+          : {}),
+        ...(isAdditionalOrder ? { newOrder: true } : {}),
       }),
     });
     const json = await res.json();
@@ -234,13 +254,16 @@ function LeadsContent({ user }: { user: ClientUser }) {
       setSelectedLead(json.lead);
       setShowOrderForm(false);
       setEditingOrder(false);
+      setAddingOrderForLead(false);
       setCallNotes("");
       setToast(
-        isReorder
-          ? "Order reordered and sent to Manager for confirmation!"
-          : isEdit
-          ? "Order details updated!"
-          : "Order placed and sent to Manager for confirmation & dispatch!"
+        isAdditionalOrder
+          ? "Additional order placed and sent for confirmation!"
+          : isReorder
+            ? "Order reordered and sent to Manager for confirmation!"
+            : isEdit
+              ? "Order details updated!"
+              : "Order placed and sent to Manager for confirmation & dispatch!"
       );
       await loadLeads();
     } else {
@@ -302,12 +325,14 @@ function LeadsContent({ user }: { user: ClientUser }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {user.role === "ADMIN" ? "Leads & Distribution" : "My Call Queue"}
+            {user.role === "AGENT" ? "My Call Queue" : "Leads & Distribution"}
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
             {user.role === "ADMIN"
               ? "All incoming Meta leads from Gmail, assigned to agents via round-robin."
-              : "Call your assigned leads, log outcomes, and submit confirmed orders to the manager."}
+              : user.role === "TEAM_LEAD"
+                ? "View all incoming Meta leads, assigned agents, and call outcomes."
+                : "Call your assigned leads, log outcomes, and submit confirmed orders to the manager."}
           </p>
         </div>
 
@@ -464,15 +489,27 @@ function LeadsContent({ user }: { user: ClientUser }) {
                   </td>
                   <td className="px-5 py-3.5 text-right">
                     <div className="inline-flex items-center gap-1.5">
-                      {!lead.order && (
+                      {(user.role === "ADMIN" || user.role === "AGENT") &&
+                        !lead.order && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openLead(lead.id, true);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                          >
+                            <Send className="h-3 w-3" /> Place Order
+                          </button>
+                        )}
+                      {user.role === "AGENT" && lead.order && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            openLead(lead.id, true);
+                            openLead(lead.id, false, true);
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                         >
-                          <Send className="h-3 w-3" /> Place Order
+                          <Plus className="h-3 w-3" /> Another Order
                         </button>
                       )}
                       <button
@@ -482,7 +519,8 @@ function LeadsContent({ user }: { user: ClientUser }) {
                         }}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                       >
-                        <PhoneCall className="h-3.5 w-3.5" /> Call / Log
+                        <PhoneCall className="h-3.5 w-3.5" />{" "}
+                        {user.role === "TEAM_LEAD" ? "View" : "Call / Log"}
                       </button>
                     </div>
                   </td>
@@ -638,6 +676,19 @@ function LeadsContent({ user }: { user: ClientUser }) {
                             {editingOrder ? "Cancel Edit" : "Edit Order"}
                           </button>
                         )}
+                        {user.role === "AGENT" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingOrder(false);
+                              setAddingOrderForLead((v) => !v);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-50"
+                          >
+                            <Plus className="h-3 w-3" />
+                            {addingOrderForLead ? "Cancel New Order" : "Place Another Order"}
+                          </button>
+                        )}
                         {selectedLead.order.status === "CANCELLED" && (
                           <button
                             type="button"
@@ -651,7 +702,45 @@ function LeadsContent({ user }: { user: ClientUser }) {
                       </div>
                     </div>
 
-                    {editingOrder ? (
+                    {addingOrderForLead ? (
+                      <div className="mt-3 border-t border-emerald-200 pt-3">
+                        <PlaceOrderForm
+                          key={selectedLead.order.id + "-additional"}
+                          onSubmit={handleSubmitOrder}
+                          submitting={savingCall}
+                          submitLabel="Place Another Order"
+                          initialValue={{
+                            items:
+                              selectedLead.order.items &&
+                              selectedLead.order.items.length > 0
+                                ? selectedLead.order.items.map((i) => ({
+                                    productId: i.productId ?? undefined,
+                                    productName: i.productName,
+                                    quantity: i.quantity,
+                                    unitPrice: i.unitPrice,
+                                  }))
+                                : [
+                                    {
+                                      productName: selectedLead.order.productName,
+                                      quantity: selectedLead.order.quantity,
+                                      unitPrice: Number(
+                                        (
+                                          selectedLead.order.totalAmount /
+                                          Math.max(1, selectedLead.order.quantity)
+                                        ).toFixed(2)
+                                      ),
+                                    },
+                                  ],
+                            totalAmount: selectedLead.order.totalAmount,
+                            shippingAddress: selectedLead.order.shippingAddress,
+                            shippingArea: selectedLead.order.shippingArea ?? undefined,
+                            shippingCity: selectedLead.order.shippingCity ?? undefined,
+                            shippingState: selectedLead.order.shippingState ?? undefined,
+                            shippingPincode: selectedLead.order.shippingPincode ?? undefined,
+                          }}
+                        />
+                      </div>
+                    ) : editingOrder ? (
                       <div className="mt-3 border-t border-emerald-200 pt-3">
                         <PlaceOrderForm
                           key={selectedLead.order.id + "-edit"}
@@ -686,6 +775,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
                                   ],
                             totalAmount: selectedLead.order.totalAmount,
                             shippingAddress: selectedLead.order.shippingAddress,
+                            shippingArea: selectedLead.order.shippingArea ?? undefined,
                             shippingCity:
                               selectedLead.order.shippingCity ?? undefined,
                             shippingState:
@@ -750,7 +840,12 @@ function LeadsContent({ user }: { user: ClientUser }) {
                                 .join(", ")})`
                             : ""}
                         </div>
-                        {selectedLead.order.trackingNumber && (
+                        {selectedLead.order.shippingArea && (
+                          <div>Area: {selectedLead.order.shippingArea}</div>
+                        )}
+                        {user.role !== "AGENT" &&
+                          user.role !== "CONFIRMATION_EXECUTIVE" &&
+                          selectedLead.order.trackingNumber && (
                           <div>
                             Dispatch: {selectedLead.order.courierName} (
                             {selectedLead.order.trackingNumber})
@@ -792,29 +887,33 @@ function LeadsContent({ user }: { user: ClientUser }) {
                     placeholder="Call notes (e.g. asked to call back at 5 PM)..."
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
                   />
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="submit"
-                      disabled={savingCall}
-                      className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                    >
-                      Save Call Update
-                    </button>
-                    {!selectedLead.order && (
+                  {(user.role === "ADMIN" || user.role === "AGENT") && (
+                    <div className="flex flex-wrap gap-2">
                       <button
-                        type="button"
-                        onClick={() => setShowOrderForm((v) => !v)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                        type="submit"
+                        disabled={savingCall}
+                        className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                       >
-                        <Send className="h-3.5 w-3.5" />
-                        {showOrderForm ? "Hide Place Order Form" : "Place Order"}
+                        Save Call Update
                       </button>
-                    )}
-                  </div>
+                      {!selectedLead.order && (
+                        <button
+                          type="button"
+                          onClick={() => setShowOrderForm((v) => !v)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          {showOrderForm ? "Hide Place Order Form" : "Place Order"}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </form>
 
                 {/* Submit Order Form */}
-                {showOrderForm && !selectedLead.order && (
+                {(user.role === "ADMIN" || user.role === "AGENT") &&
+                  showOrderForm &&
+                  !selectedLead.order && (
                   <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
                     <PlaceOrderForm
                       onSubmit={handleSubmitOrder}

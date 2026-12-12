@@ -4,12 +4,23 @@ import { hashPassword, requireSession } from "@/lib/auth";
 import { distributeUnassignedLeads } from "@/lib/distribution";
 import { parseJsonBody } from "@/lib/http";
 import { isPrivateOrLoopbackIp, normalizeIp } from "@/lib/ip";
+import { USER_ROLES } from "@/lib/constants";
 import { isAgentOnline } from "@/lib/presence";
 import { query, queryOne, withTransaction } from "@/lib/db";
 
 const patchAgentSchema = z.object({
   isActive: z.boolean().optional(),
   name: z.string().trim().min(2).max(100).optional(),
+  email: z.string().trim().email().nullable().optional(),
+  role: z
+    .enum([
+      USER_ROLES.AGENT,
+      USER_ROLES.CONFIRMATION_EXECUTIVE,
+      USER_ROLES.DISPATCH_EXECUTIVE,
+      USER_ROLES.LOGISTICS_EXECUTIVE,
+      USER_ROLES.TEAM_LEAD,
+    ])
+    .optional(),
   registeredIp: z.string().trim().min(3).max(64).nullable().optional(),
   reassignOpenLeadsTo: z.string().nullable().optional(),
   approvalStatus: z.enum(["PENDING", "APPROVED", "REJECTED", "LEFT"]).optional(),
@@ -61,8 +72,8 @@ export async function GET(
     [id]
   );
 
-  if (!agent || agent.role !== "AGENT") {
-    return NextResponse.json({ error: "Agent not found" }, { status: 404 });
+  if (!agent || (auth.user.role === "TEAM_LEAD" && agent.role !== "AGENT")) {
+    return NextResponse.json({ error: "Team member not found" }, { status: 404 });
   }
 
   const [recentLeadsRes, recentOrdersRes] = await Promise.all([
@@ -156,8 +167,8 @@ export async function PATCH(
     `SELECT "id", "role", "registeredIp", "lastSeenAt", "pendingPasswordHash" FROM "User" WHERE "id" = $1`,
     [id]
   );
-  if (!existing || existing.role !== "AGENT") {
-    return NextResponse.json({ error: "Agent not found" }, { status: 404 });
+  if (!existing) {
+    return NextResponse.json({ error: "Team member not found" }, { status: 404 });
   }
 
   const onlineNow = isAgentOnline(existing.lastSeenAt);
@@ -166,6 +177,13 @@ export async function PATCH(
 
   if (parsed.data.name) {
     nextData.name = parsed.data.name.trim();
+  }
+  if (parsed.data.email !== undefined) {
+    nextData.email = parsed.data.email ? parsed.data.email.trim().toLowerCase() : null;
+  }
+  if (parsed.data.role) {
+    nextData.role = parsed.data.role;
+    revokeSessions = true;
   }
   if (parsed.data.registeredIp !== undefined) {
     if (parsed.data.registeredIp === null) {
@@ -356,8 +374,8 @@ export async function DELETE(
     [id]
   );
 
-  if (!existing || existing.role !== "AGENT") {
-    return NextResponse.json({ error: "Agent not found" }, { status: 404 });
+  if (!existing) {
+    return NextResponse.json({ error: "Team member not found" }, { status: 404 });
   }
 
   if (existing.assignedLeadsCount > 0 || existing.submittedOrdersCount > 0) {

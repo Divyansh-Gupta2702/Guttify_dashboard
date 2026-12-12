@@ -32,6 +32,7 @@ export interface PlaceOrderPayload {
   }>;
   totalAmount: number;
   shippingAddress: string;
+  shippingArea?: string;
   shippingCity?: string;
   shippingState?: string;
   shippingPincode?: string;
@@ -86,6 +87,9 @@ export function PlaceOrderForm({
   const [shippingAddress, setShippingAddress] = useState(
     initialValue?.shippingAddress ?? ""
   );
+  const [shippingArea, setShippingArea] = useState(
+    initialValue?.shippingArea ?? ""
+  );
   const [shippingCity, setShippingCity] = useState(
     initialValue?.shippingCity ?? ""
   );
@@ -121,14 +125,47 @@ export function PlaceOrderForm({
   const pinReqSeqRef = useRef(0);
 
   useEffect(() => {
-    fetch("/api/products")
-      .then(async (res) => {
-        if (res.ok) {
-          const json = await res.json();
-          setCatalog(json.products ?? []);
+    let cancelled = false;
+    async function loadCatalog() {
+      try {
+        const res = await fetch("/api/products");
+        if (!res.ok) return;
+        const json = await res.json();
+        const products: CatalogProduct[] = json.products ?? [];
+        if (!cancelled) setCatalog(products);
+
+        if (!products.some((product) => product.handle.startsWith("guttify-"))) {
+          setSyncingCatalog(true);
+          const syncRes = await fetch("/api/products/sync", { method: "POST" });
+          if (!syncRes.ok) {
+            const error = await syncRes.json().catch(() => ({}));
+            if (!cancelled) {
+              setFormError(
+                error.error || "Could not load Guttify products. Try Sync Catalog."
+              );
+            }
+            return;
+          }
+          const syncResult = await syncRes.json().catch(() => ({}));
+          if (syncResult.errors?.length && !cancelled) {
+            setFormError(syncResult.errors.join(" "));
+          }
+          const refreshed = await fetch("/api/products");
+          if (refreshed.ok) {
+            const refreshedJson = await refreshed.json();
+            if (!cancelled) setCatalog(refreshedJson.products ?? []);
+          }
         }
-      })
-      .catch(() => {});
+      } catch {
+        // The product form remains usable with the locally stored catalog.
+      } finally {
+        if (!cancelled) setSyncingCatalog(false);
+      }
+    }
+    void loadCatalog();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   async function handleRefreshCatalog() {
@@ -139,6 +176,9 @@ export function PlaceOrderForm({
       if (!syncRes.ok) {
         const errJson = await syncRes.json().catch(() => ({}));
         setFormError(errJson.error || "Could not refresh product catalog.");
+      } else {
+        const result = await syncRes.json().catch(() => ({}));
+        if (result.errors?.length) setFormError(result.errors.join(" "));
       }
       const res = await fetch("/api/products");
       if (res.ok) {
@@ -163,14 +203,13 @@ export function PlaceOrderForm({
 
   function getSuggestions(query: string): CatalogProduct[] {
     const q = query.trim().toLowerCase();
-    if (!q) return catalog.slice(0, 8);
+    if (!q) return catalog;
     const terms = q.split(/\s+/).filter(Boolean);
     return catalog
       .filter((p) => {
         const hay = `${p.title} ${p.handle} ${p.productType ?? ""}`.toLowerCase();
         return terms.every((t) => hay.includes(t));
-      })
-      .slice(0, 8);
+      });
   }
 
   function updateRow(key: string, patch: Partial<LineRow>) {
@@ -227,6 +266,9 @@ export function PlaceOrderForm({
         configured: Boolean(data.configured),
         message: data.message,
       });
+      if (data.area && !shippingArea.trim()) {
+        setShippingArea(data.area);
+      }
       if (data.valid) {
         if (data.city && !shippingCity.trim()) {
           setShippingCity(data.city);
@@ -307,6 +349,7 @@ export function PlaceOrderForm({
       items: cleanedItems,
       totalAmount: total,
       shippingAddress: shippingAddress.trim(),
+      shippingArea: shippingArea.trim(),
       shippingCity: shippingCity.trim(),
       shippingState: shippingState.trim(),
       shippingPincode: cleanPin,
@@ -539,6 +582,7 @@ export function PlaceOrderForm({
               value={shippingPincode}
               onChange={(e) => {
                 const digits = e.target.value.replace(/\D/g, "").slice(0, 6);
+                if (digits !== shippingPincode) setShippingArea("");
                 setShippingPincode(digits);
                 if (digits.length === 6) {
                   verifyPincode(digits);
@@ -578,6 +622,19 @@ export function PlaceOrderForm({
             <span>{pinStatus.message}</span>
           </div>
         )}
+      </div>
+
+      <div>
+        <label className="mb-1 block text-xs font-semibold text-slate-700">
+          Area / Locality
+        </label>
+        <input
+          type="text"
+          value={shippingArea}
+          onChange={(e) => setShippingArea(e.target.value)}
+          placeholder="Auto-filled from pincode; edit if needed"
+          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

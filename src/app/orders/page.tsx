@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Search,
   Truck,
   X,
   XCircle,
@@ -22,12 +23,13 @@ interface OrderRecord {
   quantity: number;
   totalAmount: number;
   shippingAddress: string;
+  shippingArea?: string | null;
   shippingCity?: string | null;
   shippingState?: string | null;
   shippingPincode?: string | null;
   status: string;
   courierName: string | null;
-  trackingNumber: string | null;
+  trackingNumber?: string | null;
   shipmentStatus: string | null;
   managerNotes: string | null;
   confirmedAt: string | null;
@@ -64,6 +66,7 @@ interface OpenLeadOption {
 function OrdersContent({ user }: { user: ClientUser }) {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalOrders, setTotalOrders] = useState(0);
@@ -78,6 +81,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
 
   // Edit Order modal state
   const [editingOrder, setEditingOrder] = useState<OrderRecord | null>(null);
+  const [addingOrderForLead, setAddingOrderForLead] = useState(false);
   const [editOrderError, setEditOrderError] = useState<string | null>(null);
 
   // Dispatch modal state
@@ -116,6 +120,9 @@ function OrdersContent({ user }: { user: ClientUser }) {
     params.set("pageSize", "50");
     if (statusFilter !== "ALL") params.set("status", statusFilter);
     if (shipmentFilter !== "ALL") params.set("shipmentStatus", shipmentFilter);
+    if (user.role === "AGENT" && search.trim()) {
+      params.set("search", search.trim());
+    }
     const res = await fetch(`/api/orders?${params.toString()}`);
     if (res.ok) {
       const json = await res.json();
@@ -124,7 +131,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
       setTotalOrders(json.total ?? json.orders.length);
     }
     setLoading(false);
-  }, [statusFilter, shipmentFilter, page]);
+  }, [statusFilter, shipmentFilter, page, search, user.role]);
 
   useEffect(() => {
     loadOrders();
@@ -201,6 +208,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
     setEditOrderError(null);
     setBusy(true);
     const isReorder = editingOrder.status === "CANCELLED";
+    const isAdditionalOrder = addingOrderForLead;
     const summaryLabel = payload.items
       .map((i) => `${i.productName} ×${i.quantity}`)
       .join(", ");
@@ -210,18 +218,27 @@ function OrdersContent({ user }: { user: ClientUser }) {
       body: JSON.stringify({
         status: "ORDER_SUBMITTED",
         callNotes: `${
-          isReorder ? "Order reordered" : "Order details updated"
+          isAdditionalOrder
+            ? "Additional order placed"
+            : isReorder
+              ? "Order reordered"
+              : "Order details updated"
         }: ${summaryLabel}`,
         order: payload,
+        ...(!isAdditionalOrder ? { orderId: editingOrder.id } : {}),
+        ...(isAdditionalOrder ? { newOrder: true } : {}),
       }),
     });
     const json = await res.json();
     if (res.ok) {
       setEditingOrder(null);
+      setAddingOrderForLead(false);
       setToast(
-        isReorder
-          ? "Order reordered and queued for Manager confirmation!"
-          : "Order details updated!"
+        isAdditionalOrder
+          ? "Additional order placed and queued for confirmation!"
+          : isReorder
+            ? "Order reordered and queued for Manager confirmation!"
+            : "Order details updated!"
       );
       await loadOrders();
     } else {
@@ -267,23 +284,35 @@ function OrdersContent({ user }: { user: ClientUser }) {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {user.role === "ADMIN"
-              ? "Manager Order Confirmation & Dispatch"
-              : "My Submitted Orders"}
+            {user.role === "AGENT"
+              ? "My Submitted Orders"
+              : user.role === "CONFIRMATION_EXECUTIVE"
+                ? "Order Confirmation"
+                : user.role === "LOGISTICS_EXECUTIVE"
+                  ? "Logistics"
+                : user.role === "DISPATCH_EXECUTIVE"
+                  ? "Order Dispatch"
+                  : "Order Confirmation & Dispatch"}
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            {user.role === "ADMIN"
-              ? "Review orders submitted by agents, confirm details, and enter courier tracking to dispatch."
-              : "Track manager confirmation and dispatch status of orders you submitted."}
+            {user.role === "AGENT"
+              ? "Track manager confirmation and dispatch status of orders you submitted."
+              : user.role === "CONFIRMATION_EXECUTIVE"
+                ? "Review orders submitted by agents and confirm or cancel them."
+                : user.role === "LOGISTICS_EXECUTIVE"
+                  ? "Track dispatched shipments and update delivery status."
+                  : "Review orders, confirm details, and manage dispatch & logistics."}
           </p>
         </div>
 
-        <button
-          onClick={openPlaceOrderModal}
-          className="inline-flex items-center gap-1.5 self-start rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
-        >
-          <Plus className="h-3.5 w-3.5" /> Place Order
-        </button>
+        {(user.role === "ADMIN" || user.role === "AGENT") && (
+          <button
+            onClick={openPlaceOrderModal}
+            className="inline-flex items-center gap-1.5 self-start rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+          >
+            <Plus className="h-3.5 w-3.5" /> Place Order
+          </button>
+        )}
       </div>
 
       {toast && (
@@ -327,6 +356,23 @@ function OrdersContent({ user }: { user: ClientUser }) {
           </button>
         ))}
       </div>
+
+      {user.role === "AGENT" && (
+        <div className="relative max-w-md">
+          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search by name, phone, product, or locality"
+            aria-label="Search my orders"
+            className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500"
+          />
+        </div>
+      )}
 
       {/* Shipment Status Filter */}
       <div className="flex flex-wrap items-center gap-2">
@@ -400,10 +446,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
               <div className="text-xs text-slate-600">
                 <span className="font-semibold">Shipping:</span>{" "}
                 {order.shippingAddress}
-                {[order.shippingCity, order.shippingState]
+                {[order.shippingArea, order.shippingCity, order.shippingState]
                   .filter(Boolean)
                   .join(", ")
-                  ? `, ${[order.shippingCity, order.shippingState]
+                  ? `, ${[order.shippingArea, order.shippingCity, order.shippingState]
                       .filter(Boolean)
                       .join(", ")}`
                   : ""}
@@ -415,12 +461,23 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   Agent: <strong className="text-slate-700">{order.agent.name}</strong>
                 </span>
                 <span>
-                  Submitted: {new Date(order.createdAt).toLocaleString()}
+                  Submitted:{" "}
+                  {new Date(order.createdAt).toLocaleString("en-IN", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
                 </span>
                 {order.courierName && (
                   <span className="inline-flex flex-wrap items-center gap-2 font-medium text-emerald-700">
                     <span>
-                      {order.courierName} • Tracking: {order.trackingNumber}
+                      {order.courierName}
+                      {user.role !== "AGENT" &&
+                        user.role !== "CONFIRMATION_EXECUTIVE" &&
+                        order.trackingNumber &&
+                        ` • Tracking: ${order.trackingNumber}`}
                     </span>
                     <ShipmentStatusBadge status={order.shipmentStatus} />
                   </span>
@@ -435,6 +492,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 <button
                   disabled={busy}
                   onClick={() => {
+                    setAddingOrderForLead(false);
                     setEditOrderError(null);
                     setEditingOrder(order);
                   }}
@@ -444,10 +502,12 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 </button>
               )}
 
-              {order.status === "CANCELLED" && (
+              {(user.role === "ADMIN" || user.role === "AGENT") &&
+                order.status === "CANCELLED" && (
                 <button
                   disabled={busy}
                   onClick={() => {
+                    setAddingOrderForLead(false);
                     setEditOrderError(null);
                     setEditingOrder(order);
                   }}
@@ -457,43 +517,68 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 </button>
               )}
 
-              {(user.role === "ADMIN" || user.role === "TEAM_LEAD") && (
+              {user.role === "AGENT" && (
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setEditOrderError(null);
+                    setAddingOrderForLead(true);
+                    setEditingOrder(order);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Place Another Order
+                </button>
+              )}
+
+              {(user.role === "ADMIN" ||
+                user.role === "CONFIRMATION_EXECUTIVE" ||
+                user.role === "DISPATCH_EXECUTIVE" ||
+                user.role === "LOGISTICS_EXECUTIVE") && (
                 <>
-                  {order.status === "PENDING_CONFIRMATION" && (
-                    <button
-                      disabled={busy}
-                      onClick={() => handleOrderAction(order.id, "CONFIRM")}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      <Check className="h-3.5 w-3.5" /> Confirm Order
-                    </button>
-                  )}
+                  {(user.role === "ADMIN" ||
+                    user.role === "CONFIRMATION_EXECUTIVE") &&
+                    order.status === "PENDING_CONFIRMATION" && (
+                      <button
+                        disabled={busy}
+                        onClick={() => handleOrderAction(order.id, "CONFIRM")}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" /> Confirm Order
+                      </button>
+                    )}
 
-                  {(order.status === "PENDING_CONFIRMATION" ||
-                    order.status === "CONFIRMED") && (
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        setDispatchOrder(order);
-                        setTrackingNumber("");
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <Truck className="h-3.5 w-3.5" /> Dispatch Order
-                    </button>
-                  )}
+                  {(user.role === "ADMIN" ||
+                    user.role === "DISPATCH_EXECUTIVE") &&
+                    order.status === "CONFIRMED" && (
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          setDispatchOrder(order);
+                          setTrackingNumber("");
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <Truck className="h-3.5 w-3.5" /> Dispatch Order
+                      </button>
+                    )}
 
-                  {order.status !== "DISPATCHED" && order.status !== "CANCELLED" && (
-                    <button
-                      disabled={busy}
-                      onClick={() => handleOrderAction(order.id, "CANCEL")}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                    >
-                      <XCircle className="h-3.5 w-3.5" /> Cancel
-                    </button>
-                  )}
+                  {(user.role === "ADMIN" ||
+                    user.role === "CONFIRMATION_EXECUTIVE") &&
+                    order.status !== "DISPATCHED" &&
+                    order.status !== "CANCELLED" && (
+                      <button
+                        disabled={busy}
+                        onClick={() => handleOrderAction(order.id, "CANCEL")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <XCircle className="h-3.5 w-3.5" /> Cancel
+                      </button>
+                    )}
 
-                  {order.status === "DISPATCHED" && (
+                  {(user.role === "ADMIN" ||
+                    user.role === "LOGISTICS_EXECUTIVE") &&
+                    order.status === "DISPATCHED" && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       {(["IN_TRANSIT", "DELIVERED", "RTO"] as const).map((st) => {
                         const active = order.shipmentStatus === st;
@@ -624,14 +709,19 @@ function OrdersContent({ user }: { user: ClientUser }) {
           <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                {editingOrder.status === "CANCELLED"
+                {addingOrderForLead
+                  ? "Place Another Order"
+                  : editingOrder.status === "CANCELLED"
                   ? "Reorder Cancelled Order"
                   : "Edit Order Details"}{" "}
                 — {editingOrder.lead.name}
               </h3>
               <button
                 type="button"
-                onClick={() => setEditingOrder(null)}
+                onClick={() => {
+                  setEditingOrder(null);
+                  setAddingOrderForLead(false);
+                }}
                 className="text-slate-400 hover:text-slate-600"
               >
                 <X className="h-5 w-5" />
@@ -649,7 +739,9 @@ function OrdersContent({ user }: { user: ClientUser }) {
               onSubmit={handleEditOrderSubmit}
               submitting={busy}
               submitLabel={
-                editingOrder.status === "CANCELLED"
+                addingOrderForLead
+                  ? "Place Another Order"
+                  : editingOrder.status === "CANCELLED"
                   ? "Place Reorder & Send to Manager"
                   : "Save Updated Order Details"
               }
@@ -676,6 +768,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                       ],
                 totalAmount: editingOrder.totalAmount,
                 shippingAddress: editingOrder.shippingAddress,
+                shippingArea: editingOrder.shippingArea ?? undefined,
                 shippingCity: editingOrder.shippingCity ?? undefined,
                 shippingState: editingOrder.shippingState ?? undefined,
                 shippingPincode: editingOrder.shippingPincode ?? undefined,

@@ -7,7 +7,7 @@ export async function POST(request: Request) {
   const auth = await requireSession();
   if (auth.errorResponse) return auth.errorResponse;
 
-  if (auth.user.role !== "AGENT") {
+  if (auth.user.role === "ADMIN") {
     return NextResponse.json({ ok: true, role: auth.user.role });
   }
 
@@ -57,6 +57,19 @@ export async function POST(request: Request) {
   }
 
   const now = new Date();
+
+  if (auth.user.role !== "AGENT") {
+    await query(
+      `UPDATE "User" SET "lastSeenAt" = $1, "updatedAt" = $1 WHERE "id" = $2`,
+      [now, existing.id]
+    );
+    return NextResponse.json({
+      ok: true,
+      isOnline: true,
+      isActive: existing.isActive,
+      pausedByManager: existing.pausedByManager,
+    });
+  }
 
   // If the Manager manually paused this agent, keep them paused while recording lastSeenAt
   if (existing.pausedByManager) {

@@ -5,6 +5,7 @@ import { distributeUnassignedLeads } from "@/lib/distribution";
 import { generateId, pool, query, queryOne, withTransaction } from "@/lib/db";
 import { parseJsonBody } from "@/lib/http";
 import { isPrivateOrLoopbackIp, normalizeIp } from "@/lib/ip";
+import { USER_ROLES } from "@/lib/constants";
 import { expireOfflineAgents, isAgentOnline } from "@/lib/presence";
 
 export async function GET() {
@@ -12,6 +13,9 @@ export async function GET() {
   if (auth.errorResponse) return auth.errorResponse;
 
   await expireOfflineAgents(pool);
+
+  const whereClause =
+    auth.user.role === "ADMIN" ? `WHERE u."role" <> 'ADMIN'` : `WHERE u."role" = 'AGENT'`;
 
   const rowsRes = await query<{
     id: string;
@@ -38,13 +42,16 @@ export async function GET() {
             u."lastSeenAt", u."leadsAllowed", u."dailyTargetAmount", u."monthlyTargetAmount",
             u."pendingPasswordHash", u."passwordResetRequestedAt", u."createdAt",
             (SELECT COUNT(*)::int FROM "Lead" l
-             LEFT JOIN "Order" o ON o."leadId" = l."id"
+             LEFT JOIN LATERAL (
+               SELECT "id", "status" FROM "Order" WHERE "leadId" = l."id"
+               ORDER BY "createdAt" DESC LIMIT 1
+             ) o ON true
              WHERE l."assignedAgentId" = u."id"
                AND l."status" <> 'WRONG_NUMBER'
                AND (o."id" IS NULL OR o."status" <> 'DISPATCHED')) AS "assignedLeadsCount",
             (SELECT COUNT(*)::int FROM "Order" o2 WHERE o2."agentId" = u."id") AS "submittedOrdersCount"
      FROM "User" u
-     WHERE u."role" = 'AGENT'
+     ${whereClause}
      ORDER BY u."isActive" DESC, u."createdAt" ASC`
   );
 
@@ -74,6 +81,17 @@ const createAgentSchema = z.object({
     .string()
     .min(6, "Password must be at least 6 characters.")
     .max(128, "Password must be at most 128 characters."),
+  role: z
+    .enum([
+      USER_ROLES.AGENT,
+      USER_ROLES.CONFIRMATION_EXECUTIVE,
+      USER_ROLES.DISPATCH_EXECUTIVE,
+      USER_ROLES.LOGISTICS_EXECUTIVE,
+      USER_ROLES.TEAM_LEAD,
+    ])
+    .optional()
+    .default(USER_ROLES.AGENT),
+  email: z.string().trim().email("Enter a valid email.").optional().nullable(),
   leadsAllowed: z.number().int().min(0).max(100_000).nullable().optional(),
   dailyTargetAmount: z.number().min(0).max(10_000_000).optional(),
   monthlyTargetAmount: z.number().min(0).max(100_000_000).optional(),
@@ -114,6 +132,8 @@ export async function POST(request: Request) {
   }
 
   const name = parsed.data.name.trim();
+  const role = parsed.data.role;
+  const email = parsed.data.email ? parsed.data.email.trim().toLowerCase() : null;
   const passwordHash = await hashPassword(parsed.data.password);
   const { agent, assignedUnassignedCount } = await withTransaction(
     async (tx) => {
@@ -122,20 +142,25 @@ export async function POST(request: Request) {
            "id", "name", "email", "registeredIp", "passwordHash", "role",
            "approvalStatus", "isActive", "pausedByManager", "lastSeenAt",
            "leadsAllowed", "dailyTargetAmount", "monthlyTargetAmount", "createdAt", "updatedAt"
-         ) VALUES ($1, $2, NULL, $3, $4, 'AGENT', 'APPROVED', false, false, NULL, $5, $6, $7, NOW(), NOW())
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'APPROVED', false, false, NULL, $7, $8, $9, NOW(), NOW())
          RETURNING "id", "name", "email", "registeredIp", "role", "isActive", "pausedByManager", "leadsAllowed", "dailyTargetAmount", "monthlyTargetAmount", "createdAt"`,
         [
           generateId(),
           name,
+          email,
           registeredIp,
           passwordHash,
-          parsed.data.leadsAllowed ?? null,
-          parsed.data.dailyTargetAmount ?? 5000,
-          parsed.data.monthlyTargetAmount ?? 150000,
+          role,
+          role === USER_ROLES.AGENT ? (parsed.data.leadsAllowed ?? null) : null,
+          role === USER_ROLES.AGENT ? (parsed.data.dailyTargetAmount ?? 5000) : 0,
+          role === USER_ROLES.AGENT ? (parsed.data.monthlyTargetAmount ?? 150000) : 0,
         ]
       );
 
-      const { assignedCount } = await distributeUnassignedLeads(tx);
+      const { assignedCount } =
+        role === USER_ROLES.AGENT
+          ? await distributeUnassignedLeads(tx)
+          : { assignedCount: 0 };
       return { agent: createdRes.rows[0], assignedUnassignedCount: assignedCount };
     }
   );

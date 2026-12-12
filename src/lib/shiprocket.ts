@@ -14,6 +14,7 @@ export interface PincodeValidationResult {
   valid: boolean;
   configured: boolean;
   pincode: string;
+  area?: string | null;
   city?: string | null;
   state?: string | null;
   message: string;
@@ -190,12 +191,14 @@ export async function validatePincodeWithShiprocket(
     };
   }
 
+  const areaLookup = lookupPincodeArea(pincode);
   const creds = await resolveShiprocketCredentials();
   if (!creds) {
     return {
       valid: false,
       configured: false,
       pincode,
+      area: await areaLookup,
       message:
         "Shiprocket is not configured yet. Ask a Manager to connect Shiprocket in Settings.",
     };
@@ -208,20 +211,29 @@ export async function validatePincodeWithShiprocket(
     valid: boolean;
     city: string | null;
     state: string | null;
+    area: string | null;
     message: string;
     checkedAt: Date;
   }>(
-    `SELECT "pincode", "valid", "city", "state", "message", "checkedAt" FROM "PincodeCache" WHERE "pincode" = $1`,
+    `SELECT "pincode", "valid", "city", "state", "area", "message", "checkedAt" FROM "PincodeCache" WHERE "pincode" = $1`,
     [pincode]
   );
   if (
     cachedRow &&
     Date.now() - cachedRow.checkedAt.getTime() < thirtyDaysMs
   ) {
+    const area = cachedRow.area || (await areaLookup);
+    if (area && !cachedRow.area) {
+      await query(
+        `UPDATE "PincodeCache" SET "area" = $1 WHERE "pincode" = $2`,
+        [area, pincode]
+      ).catch(() => {});
+    }
     return {
       valid: cachedRow.valid,
       configured: true,
       pincode,
+      area,
       city: cachedRow.city,
       state: cachedRow.state,
       message: cachedRow.message,
@@ -268,23 +280,25 @@ export async function validatePincodeWithShiprocket(
     const first = companies[0];
     const city = first?.city ?? null;
     const state = first?.state ?? null;
+    const area = await areaLookup;
     const message =
       city || state
         ? `Valid pincode (${[city, state].filter(Boolean).join(", ")})`
         : "Valid pincode";
 
     await query(
-      `INSERT INTO "PincodeCache" ("pincode", "valid", "city", "state", "message", "checkedAt")
-       VALUES ($1, true, $2, $3, $4, NOW())
+      `INSERT INTO "PincodeCache" ("pincode", "valid", "city", "state", "area", "message", "checkedAt")
+       VALUES ($1, true, $2, $3, $4, $5, NOW())
        ON CONFLICT ("pincode") DO UPDATE
-       SET "valid" = true, "city" = EXCLUDED."city", "state" = EXCLUDED."state", "message" = EXCLUDED."message", "checkedAt" = NOW()`,
-      [pincode, city, state, message]
+       SET "valid" = true, "city" = EXCLUDED."city", "state" = EXCLUDED."state", "area" = EXCLUDED."area", "message" = EXCLUDED."message", "checkedAt" = NOW()`,
+      [pincode, city, state, area, message]
     ).catch(() => {});
 
     return {
       valid: true,
       configured: true,
       pincode,
+      area,
       city,
       state,
       message,
@@ -298,10 +312,10 @@ export async function validatePincodeWithShiprocket(
   // but do not cache transient 5xx/401 server errors.
   if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429)) {
     await query(
-      `INSERT INTO "PincodeCache" ("pincode", "valid", "city", "state", "message", "checkedAt")
-       VALUES ($1, false, NULL, NULL, $2, NOW())
+      `INSERT INTO "PincodeCache" ("pincode", "valid", "city", "state", "area", "message", "checkedAt")
+       VALUES ($1, false, NULL, NULL, NULL, $2, NOW())
        ON CONFLICT ("pincode") DO UPDATE
-       SET "valid" = false, "city" = NULL, "state" = NULL, "message" = EXCLUDED."message", "checkedAt" = NOW()`,
+       SET "valid" = false, "city" = NULL, "state" = NULL, "area" = NULL, "message" = EXCLUDED."message", "checkedAt" = NOW()`,
       [pincode, invalidMessage]
     ).catch(() => {});
   }
@@ -310,6 +324,34 @@ export async function validatePincodeWithShiprocket(
     valid: false,
     configured: true,
     pincode,
+    area: await areaLookup,
     message: invalidMessage,
   };
+}
+
+async function lookupPincodeArea(pincode: string): Promise<string | null> {
+  try {
+    const response = await fetch(
+      `https://api.postalpincode.in/pincode/${encodeURIComponent(pincode)}`,
+      {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(5_000),
+      }
+    );
+    if (!response.ok) return null;
+    const payload = (await response.json()) as Array<{
+      Status?: string;
+      PostOffice?: Array<{ Name?: string; DeliveryStatus?: string }> | null;
+    }>;
+    const offices = payload?.[0]?.Status?.toLowerCase() === "success"
+      ? payload[0].PostOffice ?? []
+      : [];
+    const selected = offices.find(
+      (office) => office.DeliveryStatus?.toLowerCase() === "delivery" && office.Name
+    ) ?? offices.find((office) => office.Name);
+    return selected?.Name?.trim() || null;
+  } catch {
+    return null;
+  }
 }

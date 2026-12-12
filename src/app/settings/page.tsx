@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import { USER_ROLE_LABELS, type UserRole } from "@/lib/constants";
 
 interface GmailStatus {
   oauthConfigured: boolean;
@@ -93,6 +94,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
   const [agentName, setAgentName] = useState("");
   const [agentIp, setAgentIp] = useState("");
   const [agentPassword, setAgentPassword] = useState("");
+  const [agentRole, setAgentRole] = useState("AGENT");
   const [agentLeadsAllowed, setAgentLeadsAllowed] = useState("");
   const [agentDailyTarget, setAgentDailyTarget] = useState("5000");
   const [agentMonthlyTarget, setAgentMonthlyTarget] = useState("150000");
@@ -376,13 +378,18 @@ function SettingsContent({ user }: { user: ClientUser }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: agentName.trim() || undefined,
+        role: agentRole,
         password: agentPassword,
-        leadsAllowed:
-          agentLeadsAllowed.trim() === "" ? null : Number(agentLeadsAllowed),
-        dailyTargetAmount:
-          agentDailyTarget.trim() === "" ? 5000 : Number(agentDailyTarget),
-        monthlyTargetAmount:
-          agentMonthlyTarget.trim() === "" ? 150000 : Number(agentMonthlyTarget),
+        ...(agentRole === "AGENT"
+          ? {
+              leadsAllowed:
+                agentLeadsAllowed.trim() === "" ? null : Number(agentLeadsAllowed),
+              dailyTargetAmount:
+                agentDailyTarget.trim() === "" ? 5000 : Number(agentDailyTarget),
+              monthlyTargetAmount:
+                agentMonthlyTarget.trim() === "" ? 150000 : Number(agentMonthlyTarget),
+            }
+          : {}),
       }),
     });
     const json = await res.json();
@@ -396,12 +403,16 @@ function SettingsContent({ user }: { user: ClientUser }) {
     setAgentLeadsAllowed("");
     setAgentDailyTarget("5000");
     setAgentMonthlyTarget("150000");
+    const createdRole = (json.agent?.role || agentRole) as UserRole;
+    const roleLabel = USER_ROLE_LABELS[createdRole] ?? createdRole;
     setToast({
       type: "success",
       text:
-        json.assignedUnassignedCount > 0
-          ? `Added calling agent ${json.agent.name} and assigned ${json.assignedUnassignedCount} unassigned lead(s).`
-          : `Added calling agent ${json.agent.name} to Round-Robin pool.`,
+        createdRole === "AGENT"
+          ? json.assignedUnassignedCount > 0
+            ? `Added Calling Agent ${json.agent.name} and assigned ${json.assignedUnassignedCount} unassigned lead(s).`
+            : `Added Calling Agent ${json.agent.name} to Round-Robin pool.`
+          : `Added ${roleLabel} ${json.agent.name}.`,
     });
     await loadAll();
   }
@@ -841,107 +852,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
           )}
       </div>
 
-      {/* Shiprocket Pincode Validation Card */}
-      <form
-        onSubmit={handleConnectShiprocket}
-        className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="rounded-lg bg-indigo-50 p-2 text-indigo-600">
-              <MapPin className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Shiprocket Pincode Validation
-              </h2>
-              <p className="text-xs text-slate-500">
-                Uses your Shiprocket API User credentials to verify delivery pincodes when agents place or edit orders.
-              </p>
-            </div>
-          </div>
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-              srConnected
-                ? "bg-emerald-50 text-emerald-700"
-                : "bg-slate-100 text-slate-600"
-            }`}
-          >
-            {srConnected
-              ? srSource === "ENV"
-                ? "Connected via .env"
-                : "Connected"
-              : "Not Connected"}
-          </span>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Shiprocket API Email
-            </label>
-            <input
-              type="email"
-              required
-              value={srEmail}
-              onChange={(e) => setSrEmail(e.target.value)}
-              placeholder="api-user@company.com"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Shiprocket API Password
-            </label>
-            <input
-              type="password"
-              required
-              value={srPassword}
-              onChange={(e) => setSrPassword(e.target.value)}
-              placeholder="API user password"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Warehouse Pickup Pincode
-            </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              required
-              value={srPickup}
-              onChange={(e) =>
-                setSrPickup(e.target.value.replace(/\D/g, "").slice(0, 6))
-              }
-              placeholder="110030"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="submit"
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            {srConnected ? "Update Shiprocket Credentials" : "Verify & Connect Shiprocket"}
-          </button>
-          {srConnected && (
-            <button
-              type="button"
-              onClick={handleDisconnectShiprocket}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" /> Disconnect
-            </button>
-          )}
-        </div>
-      </form>
-
       {/* Pending IP Password Resets */}
       {pendingPasswordResets.length > 0 && (
         <div className="overflow-hidden rounded-xl border border-indigo-200 bg-indigo-50/60 shadow-xs">
@@ -1051,102 +961,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
         </div>
       )}
 
-      {/* Team Leads & Dispatch Managers */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <form
-          onSubmit={handleCreateStaff}
-          className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
-        >
-          <div className="flex items-center gap-2">
-            <UserPlus className="h-4 w-4 text-indigo-600" />
-            <h2 className="text-base font-bold text-slate-900">
-              Add Team Lead (TL)
-            </h2>
-          </div>
-          <input
-            type="text"
-            required
-            value={staffName}
-            onChange={(e) => setStaffName(e.target.value)}
-            placeholder="Full Name"
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-          />
-          <input
-            type="email"
-            required
-            value={staffEmail}
-            onChange={(e) => setStaffEmail(e.target.value)}
-            placeholder="Email address (for sign-in)"
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-          />
-          <input
-            type="password"
-            required
-            minLength={6}
-            value={staffPassword}
-            onChange={(e) => setStaffPassword(e.target.value)}
-            placeholder="Password (min 6 chars)"
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-          />
-          <button
-            type="submit"
-            className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-          >
-            Create Account
-          </button>
-        </form>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
-          <h2 className="mb-3 text-base font-bold text-slate-900">
-            Team Leads ({staffUsers.length})
-          </h2>
-          {staffUsers.length === 0 ? (
-            <p className="text-sm text-slate-500">
-              No Team Lead accounts created yet.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {staffUsers.map((su) => (
-                <div
-                  key={su.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-2.5"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-slate-900">
-                        {su.name}
-                      </span>
-                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
-                        Team Lead
-                      </span>
-                      {!su.isActive && (
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500">
-                          Inactive
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500">{su.email}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleStaffActive(su.id, su.isActive)}
-                    className={`rounded-lg border px-3 py-1 text-xs font-semibold ${
-                      su.isActive
-                        ? "border-slate-200 text-slate-700 hover:bg-slate-50"
-                        : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                    }`}
-                  >
-                    {su.isActive ? "Deactivate" : "Activate"}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Calling Agent Roster */}
-      <div className="grid gap-6 lg:grid-cols-3">
+      {/* Add Team Member & Shiprocket Pincode Validation */}
+      <div className="grid gap-6 lg:grid-cols-2">
         <form
           onSubmit={handleCreateAgent}
           className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -1154,16 +970,27 @@ function SettingsContent({ user }: { user: ClientUser }) {
           <div className="flex items-center gap-2">
             <UserPlus className="h-4 w-4 text-indigo-600" />
             <h2 className="text-base font-bold text-slate-900">
-              Add Calling Agent
+              Add Team Member
             </h2>
           </div>
+          <select
+            value={agentRole}
+            onChange={(e) => setAgentRole(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-indigo-500"
+          >
+            <option value="AGENT">Calling Agent</option>
+            <option value="CONFIRMATION_EXECUTIVE">Confirmation Executive</option>
+            <option value="DISPATCH_EXECUTIVE">Dispatch Executive</option>
+            <option value="LOGISTICS_EXECUTIVE">Logistics Executive</option>
+            <option value="TEAM_LEAD">Team Lead (View Only)</option>
+          </select>
           <input
             type="text"
             value={agentName}
             onChange={(e) => setAgentName(e.target.value)}
             required
             minLength={2}
-            placeholder="Agent Name"
+            placeholder="Full Name"
             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
           />
           <input
@@ -1175,58 +1002,162 @@ function SettingsContent({ user }: { user: ClientUser }) {
             placeholder="Initial Password (min 6 chars)"
             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
           />
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                Leads Allowed
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={agentLeadsAllowed}
-                onChange={(e) => setAgentLeadsAllowed(e.target.value)}
-                placeholder="e.g. 20 (required)"
-                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                Daily Target (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                step="100"
-                value={agentDailyTarget}
-                onChange={(e) => setAgentDailyTarget(e.target.value)}
-                placeholder="5000"
-                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                Monthly Target (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                step="500"
-                value={agentMonthlyTarget}
-                onChange={(e) => setAgentMonthlyTarget(e.target.value)}
-                placeholder="150000"
-                className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
-              />
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-500">
-            Leads are only assigned once a Leads Allowed limit (&gt; 0) is set.
-          </p>
+          {agentRole === "AGENT" && (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Leads Allowed
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={agentLeadsAllowed}
+                    onChange={(e) => setAgentLeadsAllowed(e.target.value)}
+                    placeholder="e.g. 20 (required)"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Daily Target (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="100"
+                    value={agentDailyTarget}
+                    onChange={(e) => setAgentDailyTarget(e.target.value)}
+                    placeholder="5000"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Monthly Target (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="500"
+                    value={agentMonthlyTarget}
+                    onChange={(e) => setAgentMonthlyTarget(e.target.value)}
+                    placeholder="150000"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Leads are only assigned once a Leads Allowed limit (&gt; 0) is set.
+              </p>
+            </>
+          )}
           <button
             type="submit"
             className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
           >
-            Add to Round-Robin Pool
+            {agentRole === "AGENT" ? "Add to Round-Robin Pool" : "Create Account"}
           </button>
+        </form>
+
+        {/* Shiprocket Pincode Validation Card */}
+        <form
+          onSubmit={handleConnectShiprocket}
+          className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="rounded-lg bg-indigo-50 p-1.5 text-indigo-600">
+                  <MapPin className="h-4 w-4" />
+                </div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Shiprocket Pincode Validation
+                </h2>
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  srConnected
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {srConnected
+                  ? srSource === "ENV"
+                    ? "Connected via .env"
+                    : "Connected"
+                  : "Not Connected"}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              Uses your Shiprocket API User credentials to verify delivery pincodes when agents place or edit orders.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Shiprocket API Email
+              </label>
+              <input
+                type="email"
+                required
+                value={srEmail}
+                onChange={(e) => setSrEmail(e.target.value)}
+                placeholder="api-user@company.com"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  API Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={srPassword}
+                  onChange={(e) => setSrPassword(e.target.value)}
+                  placeholder="API password"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Pickup Pincode
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={srPickup}
+                  onChange={(e) =>
+                    setSrPickup(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  placeholder="110030"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="submit"
+              disabled={busy}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              {srConnected ? "Update Credentials" : "Verify & Connect"}
+            </button>
+            {srConnected && (
+              <button
+                type="button"
+                onClick={handleDisconnectShiprocket}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Disconnect
+              </button>
+            )}
+          </div>
         </form>
       </div>
     </div>

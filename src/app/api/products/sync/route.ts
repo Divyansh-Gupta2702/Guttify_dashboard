@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth";
-import { syncLifechartCatalog } from "@/lib/products";
+import { syncProductCatalog } from "@/lib/products";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST() {
@@ -18,13 +18,13 @@ export async function POST() {
   }
 
   try {
-    const result = await syncLifechartCatalog();
+    const result = await syncProductCatalog();
     return NextResponse.json(result);
   } catch (err) {
     const message =
       err instanceof Error
         ? err.message
-        : "Failed to sync products from LifeChart Ayurveda.";
+        : "Failed to sync product catalogs.";
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }

@@ -9,6 +9,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const status = searchParams.get("status");
   const shipmentStatus = searchParams.get("shipmentStatus");
+  const search = searchParams.get("search")?.trim();
   const page = Math.min(1000, Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1));
   const pageSize = Math.min(
     200,
@@ -28,6 +29,21 @@ export async function GET(request: Request) {
   if (shipmentStatus && shipmentStatus !== "ALL") {
     params.push(shipmentStatus);
     conditions.push(`o."shipmentStatus" = $${params.length}`);
+  }
+  if (search) {
+    params.push(`%${search}%`);
+    const term = `$${params.length}`;
+    const trackingSearch =
+      auth.user.role === "AGENT" || auth.user.role === "CONFIRMATION_EXECUTIVE"
+        ? ""
+        : ` OR o."trackingNumber" ILIKE ${term}`;
+    conditions.push(
+      `(l."name" ILIKE ${term} OR l."phone" ILIKE ${term} OR l."email" ILIKE ${term}
+        OR l."city" ILIKE ${term} OR o."shippingArea" ILIKE ${term}
+        OR o."productName" ILIKE ${term}
+        ${trackingSearch} OR o."shippingPincode" ILIKE ${term}
+        OR EXISTS (SELECT 1 FROM "OrderItem" oi WHERE oi."orderId" = o."id" AND oi."productName" ILIKE ${term}))`
+    );
   }
   const whereSql =
     conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -54,7 +70,10 @@ export async function GET(request: Request) {
       [...params, pageSize, offset]
     ),
     queryOne<{ count: number }>(
-      `SELECT COUNT(*)::int AS "count" FROM "Order" o ${whereSql}`,
+      `SELECT COUNT(*)::int AS "count"
+       FROM "Order" o
+       LEFT JOIN "Lead" l ON l."id" = o."leadId"
+       ${whereSql}`,
       params
     ),
   ]);
@@ -74,8 +93,15 @@ export async function GET(request: Request) {
       manager_name,
       ...orderFields
     } = row as Record<string, unknown>;
+    const safeOrderFields = { ...orderFields };
+    if (
+      auth.user.role === "AGENT" ||
+      auth.user.role === "CONFIRMATION_EXECUTIVE"
+    ) {
+      delete safeOrderFields.trackingNumber;
+    }
     return {
-      ...orderFields,
+      ...safeOrderFields,
       lead: lead_id
         ? {
             id: lead_id,

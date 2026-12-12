@@ -10,7 +10,11 @@ import {
   validatePincodeWithShiprocket,
 } from "@/lib/shiprocket";
 
-async function fetchLeadWithDetails(db: DbClient, leadId: string) {
+async function fetchLeadWithDetails(
+  db: DbClient,
+  leadId: string,
+  includeTracking = true
+) {
   const res = await db.query(
     `SELECT l.*,
             CASE WHEN ua."id" IS NOT NULL THEN json_build_object('id', ua."id", 'name', ua."name", 'email', ua."email") ELSE NULL END AS "assignedAgent",
@@ -37,6 +41,7 @@ async function fetchLeadWithDetails(db: DbClient, leadId: string) {
               'quantity', o."quantity",
               'totalAmount', o."totalAmount",
               'shippingAddress', o."shippingAddress",
+              'shippingArea', o."shippingArea",
               'shippingCity', o."shippingCity",
               'shippingState', o."shippingState",
               'shippingPincode', o."shippingPincode",
@@ -55,24 +60,35 @@ async function fetchLeadWithDetails(db: DbClient, leadId: string) {
             FROM "Order" o
             LEFT JOIN "User" oa ON oa."id" = o."agentId"
             LEFT JOIN "User" om ON om."id" = o."managerId"
-            WHERE o."leadId" = l."id") AS "order"
+            WHERE o."leadId" = l."id"
+            ORDER BY o."createdAt" DESC
+            LIMIT 1) AS "order"
      FROM "Lead" l
      LEFT JOIN "User" ua ON ua."id" = l."assignedAgentId"
      WHERE l."id" = $1`,
     [leadId]
   );
-  return (res.rows[0] as { assignedAgentId: string | null } | undefined) ?? null;
+  const lead = res.rows[0] as
+    | { assignedAgentId: string | null; order?: Record<string, unknown> | null }
+    | undefined;
+  if (!includeTracking && lead?.order) {
+    delete lead.order.trackingNumber;
+  }
+  return lead ?? null;
 }
 
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSession();
+  const auth = await requireSession(["ADMIN", "TEAM_LEAD", "AGENT"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
-  const lead = await fetchLeadWithDetails(pool, id);
+  const includeTracking =
+    auth.user.role !== "AGENT" &&
+    auth.user.role !== "CONFIRMATION_EXECUTIVE";
+  const lead = await fetchLeadWithDetails(pool, id, includeTracking);
 
   if (!lead) {
     return NextResponse.json({ error: "Lead not found" }, { status: 404 });
@@ -98,6 +114,8 @@ const orderItemSchema = z.object({
 const patchLeadSchema = z.object({
   status: z.enum(LEAD_STATUSES).optional(),
   callNotes: z.string().max(1000).optional(),
+  newOrder: z.boolean().optional(),
+  orderId: z.string().max(100).optional(),
   assignedAgentId: z.string().max(100).nullable().optional(),
   order: z
     .object({
@@ -106,6 +124,7 @@ const patchLeadSchema = z.object({
       quantity: z.number().int().min(1).max(1000).optional(),
       totalAmount: z.number().positive().max(10_000_000).optional(),
       shippingAddress: z.string().trim().min(2).max(500),
+      shippingArea: z.string().trim().max(120).optional(),
       shippingCity: z.string().trim().max(120).optional(),
       shippingState: z.string().trim().max(120).optional(),
       shippingPincode: z.string().trim().max(12).optional(),
@@ -121,7 +140,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSession();
+  const auth = await requireSession(["ADMIN", "TEAM_LEAD", "AGENT"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
@@ -134,7 +153,10 @@ export async function PATCH(
   }>(
     `SELECT l."id", l."status", l."assignedAgentId", o."id" AS "orderId", o."status" AS "orderStatus"
      FROM "Lead" l
-     LEFT JOIN "Order" o ON o."leadId" = l."id"
+     LEFT JOIN LATERAL (
+       SELECT "id", "status" FROM "Order" WHERE "leadId" = l."id"
+       ORDER BY "createdAt" DESC LIMIT 1
+     ) o ON true
      WHERE l."id" = $1`,
     [id]
   );
@@ -167,7 +189,42 @@ export async function PATCH(
     );
   }
 
-  const { status, callNotes, assignedAgentId, order } = parsed.data;
+  if (
+    auth.user.role === "TEAM_LEAD" &&
+    (parsed.data.status !== undefined ||
+      parsed.data.callNotes !== undefined ||
+      parsed.data.order !== undefined ||
+      parsed.data.assignedAgentId === undefined)
+  ) {
+    return NextResponse.json(
+      { error: "Team Leads can only reassign agents." },
+      { status: 403 }
+    );
+  }
+
+  const { status, callNotes, assignedAgentId, order, newOrder } = parsed.data;
+
+  const targetOrder = parsed.data.orderId
+    ? await queryOne<{ id: string; status: string }>(
+        `SELECT "id", "status" FROM "Order" WHERE "id" = $1 AND "leadId" = $2`,
+        [parsed.data.orderId, id]
+      )
+    : existing.orderId
+      ? { id: existing.orderId, status: existing.orderStatus ?? "" }
+      : null;
+  if (parsed.data.orderId && !targetOrder) {
+    return NextResponse.json(
+      { error: "Order not found for this lead." },
+      { status: 404 }
+    );
+  }
+
+  if (newOrder && !order) {
+    return NextResponse.json(
+      { error: "Order details are required to place another order." },
+      { status: 400 }
+    );
+  }
 
   if (
     assignedAgentId !== undefined &&
@@ -227,15 +284,15 @@ export async function PATCH(
     );
   }
 
-  if (order && existing.orderId) {
-    if (existing.orderStatus === "DISPATCHED") {
+  if (order && targetOrder && !newOrder) {
+    if (targetOrder.status === "DISPATCHED") {
       return NextResponse.json(
         { error: "Cannot edit an order that has already been dispatched." },
         { status: 400 }
       );
     }
     if (
-      existing.orderStatus !== "CANCELLED" &&
+      targetOrder.status !== "CANCELLED" &&
       auth.user.role !== "AGENT"
     ) {
       return NextResponse.json(
@@ -362,45 +419,52 @@ export async function PATCH(
           .join(" + ");
 
         const orderAgentId = existing.assignedAgentId ?? auth.user.userId;
-        const isReorder = existing.orderStatus === "CANCELLED";
-        const savedOrderRes = await tx.query<{ id: string }>(
-          `INSERT INTO "Order" (
-             "id", "leadId", "agentId", "productName", "quantity", "totalAmount",
-             "shippingAddress", "shippingCity", "shippingState", "shippingPincode",
-             "status", "createdAt", "updatedAt"
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING_CONFIRMATION', NOW(), NOW())
-           ON CONFLICT ("leadId") DO UPDATE
-           SET "productName" = EXCLUDED."productName",
-               "quantity" = EXCLUDED."quantity",
-               "totalAmount" = EXCLUDED."totalAmount",
-               "shippingAddress" = EXCLUDED."shippingAddress",
-               "shippingCity" = EXCLUDED."shippingCity",
-               "shippingState" = EXCLUDED."shippingState",
-               "shippingPincode" = EXCLUDED."shippingPincode",
-               "status" = CASE WHEN $11::boolean THEN 'PENDING_CONFIRMATION' ELSE "Order"."status" END,
-               "agentId" = CASE WHEN $11::boolean THEN EXCLUDED."agentId" ELSE "Order"."agentId" END,
-               "managerId" = CASE WHEN $11::boolean THEN NULL ELSE "Order"."managerId" END,
-               "confirmedAt" = CASE WHEN $11::boolean THEN NULL ELSE "Order"."confirmedAt" END,
-               "dispatchedAt" = CASE WHEN $11::boolean THEN NULL ELSE "Order"."dispatchedAt" END,
-               "courierName" = CASE WHEN $11::boolean THEN NULL ELSE "Order"."courierName" END,
-               "trackingNumber" = CASE WHEN $11::boolean THEN NULL ELSE "Order"."trackingNumber" END,
-               "managerNotes" = CASE WHEN $11::boolean THEN NULL ELSE "Order"."managerNotes" END,
-               "updatedAt" = NOW()
-           RETURNING "id"`,
-          [
-            generateId(),
-            id,
-            orderAgentId,
-            summaryProductName,
-            totalQuantity,
-            finalAmount,
-            order.shippingAddress.trim(),
-            order.shippingCity?.trim() || null,
-            order.shippingState?.trim() || null,
-            validatedPincode,
-            isReorder,
-          ]
-        );
+        const isReorder = targetOrder?.status === "CANCELLED";
+        const savedOrderRes = newOrder || !targetOrder
+          ? await tx.query<{ id: string }>(
+              `INSERT INTO "Order" (
+                 "id", "leadId", "agentId", "productName", "quantity", "totalAmount",
+                 "shippingAddress", "shippingArea", "shippingCity", "shippingState", "shippingPincode",
+                 "status", "createdAt", "updatedAt"
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'PENDING_CONFIRMATION', NOW(), NOW())
+               RETURNING "id"`,
+              [
+                generateId(), id, orderAgentId, summaryProductName, totalQuantity,
+                finalAmount, order.shippingAddress.trim(), order.shippingArea?.trim() || null,
+                order.shippingCity?.trim() || null, order.shippingState?.trim() || null, validatedPincode,
+              ]
+            )
+          : await tx.query<{ id: string }>(
+              `UPDATE "Order"
+               SET "productName" = $1, "quantity" = $2, "totalAmount" = $3,
+                   "shippingAddress" = $4, "shippingArea" = $5, "shippingCity" = $6,
+                   "shippingState" = $7, "shippingPincode" = $8,
+                   "status" = CASE WHEN $9::boolean THEN 'PENDING_CONFIRMATION' ELSE "status" END,
+                   "agentId" = CASE WHEN $9::boolean THEN $10 ELSE "agentId" END,
+                   "managerId" = CASE WHEN $9::boolean THEN NULL ELSE "managerId" END,
+                   "confirmedAt" = CASE WHEN $9::boolean THEN NULL ELSE "confirmedAt" END,
+                   "dispatchedAt" = CASE WHEN $9::boolean THEN NULL ELSE "dispatchedAt" END,
+                   "courierName" = CASE WHEN $9::boolean THEN NULL ELSE "courierName" END,
+                   "trackingNumber" = CASE WHEN $9::boolean THEN NULL ELSE "trackingNumber" END,
+                   "shipmentStatus" = CASE WHEN $9::boolean THEN NULL ELSE "shipmentStatus" END,
+                   "managerNotes" = CASE WHEN $9::boolean THEN NULL ELSE "managerNotes" END,
+                   "updatedAt" = NOW()
+               WHERE "id" = $11
+               RETURNING "id"`,
+              [
+                summaryProductName,
+                totalQuantity,
+                finalAmount,
+                order.shippingAddress.trim(),
+                order.shippingArea?.trim() || null,
+                order.shippingCity?.trim() || null,
+                order.shippingState?.trim() || null,
+                validatedPincode,
+                isReorder,
+                orderAgentId,
+                targetOrder.id,
+              ]
+            );
         const savedOrderId = savedOrderRes.rows[0].id;
 
         await tx.query(`DELETE FROM "OrderItem" WHERE "orderId" = $1`, [savedOrderId]);
@@ -430,7 +494,12 @@ export async function PATCH(
         await distributeUnassignedLeads(tx);
       }
 
-      return fetchLeadWithDetails(tx, id);
+      return fetchLeadWithDetails(
+        tx,
+        id,
+        auth.user.role !== "AGENT" &&
+          auth.user.role !== "CONFIRMATION_EXECUTIVE"
+      );
     });
 
     return NextResponse.json({ lead: updated });

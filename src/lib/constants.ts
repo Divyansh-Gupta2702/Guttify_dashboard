@@ -1,10 +1,22 @@
 export const USER_ROLES = {
   ADMIN: "ADMIN",
   TEAM_LEAD: "TEAM_LEAD",
+  CONFIRMATION_EXECUTIVE: "CONFIRMATION_EXECUTIVE",
+  DISPATCH_EXECUTIVE: "DISPATCH_EXECUTIVE",
+  LOGISTICS_EXECUTIVE: "LOGISTICS_EXECUTIVE",
   AGENT: "AGENT",
 } as const;
 
 export type UserRole = (typeof USER_ROLES)[keyof typeof USER_ROLES];
+
+export const USER_ROLE_LABELS: Record<UserRole, string> = {
+  ADMIN: "Admin",
+  TEAM_LEAD: "Team Lead",
+  CONFIRMATION_EXECUTIVE: "Confirmation Executive",
+  DISPATCH_EXECUTIVE: "Dispatch Executive",
+  LOGISTICS_EXECUTIVE: "Logistics Executive",
+  AGENT: "Calling Agent",
+};
 
 export const LEAD_STATUSES = [
   "NEW",

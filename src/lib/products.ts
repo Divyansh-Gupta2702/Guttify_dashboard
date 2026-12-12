@@ -1,8 +1,16 @@
 import { LIFECHART_DEFAULT_PRODUCTS } from "./lifechart-catalog";
 import { queryOne, withTransaction } from "./db";
 
-const LIFECHART_PRODUCTS_ENDPOINT =
-  "https://www.lifechartayurveda.in/products.json?limit=250";
+const PRODUCT_CATALOG_SOURCES = [
+  {
+    brand: null,
+    endpoint: "https://www.lifechartayurveda.in/products.json?limit=250",
+  },
+  {
+    brand: "Guttify",
+    endpoint: "https://guttify.co.in/products.json?limit=250",
+  },
+] as const;
 
 interface ShopifyProductPayload {
   id: number | string;
@@ -42,25 +50,53 @@ export async function ensureProductCatalogSeeded() {
   catalogSeeded = true;
 }
 
-export async function syncLifechartCatalog(): Promise<{ synced: number }> {
-  let page = 1;
-  const fetched: ShopifyProductPayload[] = [];
+export async function syncProductCatalog(): Promise<{
+  synced: number;
+  errors: string[];
+}> {
+  const catalogs = await Promise.all(
+    PRODUCT_CATALOG_SOURCES.map(async ({ brand, endpoint }) => {
+      try {
+        let page = 1;
+        const fetched: ShopifyProductPayload[] = [];
 
-  while (page <= 10) {
-    const res = await fetch(`${LIFECHART_PRODUCTS_ENDPOINT}&page=${page}`, {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok) {
-      throw new Error(`LifeChart website returned HTTP ${res.status}`);
-    }
-    const json = (await res.json()) as { products?: ShopifyProductPayload[] };
-    const batch = json.products ?? [];
-    if (batch.length === 0) break;
-    fetched.push(...batch);
-    if (batch.length < 250) break;
-    page += 1;
+        while (page <= 10) {
+          const separator = endpoint.includes("?") ? "&" : "?";
+          const res = await fetch(`${endpoint}${separator}page=${page}`, {
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!res.ok) {
+            const source = brand ?? "LifeChart";
+            throw new Error(`${source} website returned HTTP ${res.status}`);
+          }
+          const json = (await res.json()) as { products?: ShopifyProductPayload[] };
+          const batch = json.products ?? [];
+          if (batch.length === 0) break;
+          fetched.push(...batch);
+          if (batch.length < 250) break;
+          page += 1;
+        }
+
+        return {
+          products: fetched.map((product) => ({ ...product, brand })),
+          error: null as string | null,
+        };
+      } catch (error) {
+        const source = brand ?? "LifeChart";
+        return {
+          products: [],
+          error:
+            error instanceof Error ? error.message : `Failed to sync ${source}.`,
+        };
+      }
+    })
+  );
+  const fetched = catalogs.flatMap((catalog) => catalog.products);
+  const errors = catalogs.flatMap((catalog) => catalog.error ? [catalog.error] : []);
+  if (fetched.length === 0 && errors.length > 0) {
+    throw new Error(errors.join(" "));
   }
 
   const chunkSize = 50;
@@ -68,6 +104,7 @@ export async function syncLifechartCatalog(): Promise<{ synced: number }> {
     const chunk = fetched.slice(i, i + chunkSize);
     await withTransaction(async (client) => {
       for (const prod of chunk) {
+        const brand = prod.brand;
         const firstPrice = Number(prod.variants?.[0]?.price ?? 0);
         const price = Number.isFinite(firstPrice) ? firstPrice : 0;
         const imageUrl = prod.images?.[0]?.src ?? null;
@@ -81,10 +118,10 @@ export async function syncLifechartCatalog(): Promise<{ synced: number }> {
                "imageUrl" = EXCLUDED."imageUrl",
                "updatedAt" = NOW()`,
           [
-            String(prod.id),
-            prod.title.trim(),
-            prod.handle,
-            prod.product_type?.trim() || null,
+            brand ? `${brand.toLowerCase()}-${prod.id}` : String(prod.id),
+            brand ? `${brand}: ${prod.title.trim()}` : prod.title.trim(),
+            brand ? `${brand.toLowerCase()}-${prod.handle}` : prod.handle,
+            [brand, prod.product_type?.trim()].filter(Boolean).join(" · ") || null,
             price,
             imageUrl,
           ]
@@ -94,5 +131,5 @@ export async function syncLifechartCatalog(): Promise<{ synced: number }> {
   }
 
   catalogSeeded = true;
-  return { synced: fetched.length };
+  return { synced: fetched.length, errors };
 }

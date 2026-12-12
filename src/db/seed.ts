@@ -72,13 +72,14 @@ CREATE INDEX IF NOT EXISTS "CallLog_leadId_idx" ON "CallLog"("leadId");
 
 CREATE TABLE IF NOT EXISTS "Order" (
   "id" TEXT PRIMARY KEY,
-  "leadId" TEXT NOT NULL UNIQUE REFERENCES "Lead"("id") ON DELETE CASCADE,
+  "leadId" TEXT NOT NULL REFERENCES "Lead"("id") ON DELETE CASCADE,
   "agentId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
   "managerId" TEXT REFERENCES "User"("id") ON DELETE SET NULL,
   "productName" TEXT NOT NULL,
   "quantity" INTEGER NOT NULL DEFAULT 1,
   "totalAmount" DOUBLE PRECISION NOT NULL,
   "shippingAddress" TEXT NOT NULL,
+  "shippingArea" TEXT,
   "shippingCity" TEXT,
   "shippingState" TEXT,
   "shippingPincode" TEXT,
@@ -95,8 +96,12 @@ CREATE TABLE IF NOT EXISTS "Order" (
   "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "shipmentStatus" TEXT;
+ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "shippingArea" TEXT;
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "deliveredAt" TIMESTAMPTZ;
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "rtoAt" TIMESTAMPTZ;
+ALTER TABLE "Order" DROP CONSTRAINT IF EXISTS "Order_leadId_key";
+DROP INDEX IF EXISTS "Order_leadId_key";
+CREATE INDEX IF NOT EXISTS "Order_leadId_idx" ON "Order"("leadId");
 CREATE INDEX IF NOT EXISTS "Order_status_idx" ON "Order"("status");
 CREATE INDEX IF NOT EXISTS "Order_agentId_idx" ON "Order"("agentId");
 CREATE INDEX IF NOT EXISTS "Order_createdAt_idx" ON "Order"("createdAt");
@@ -157,9 +162,11 @@ CREATE TABLE IF NOT EXISTS "PincodeCache" (
   "valid" BOOLEAN NOT NULL,
   "city" TEXT,
   "state" TEXT,
+  "area" TEXT,
   "message" TEXT NOT NULL,
   "checkedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE "PincodeCache" ADD COLUMN IF NOT EXISTS "area" TEXT;
 
 CREATE TABLE IF NOT EXISTS "SyncLog" (
   "id" TEXT PRIMARY KEY,

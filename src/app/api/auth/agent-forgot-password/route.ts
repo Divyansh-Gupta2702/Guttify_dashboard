@@ -56,10 +56,10 @@ export async function POST(request: Request) {
       [parsed.data.name]
     );
 
-    if (!agent || agent.role !== "AGENT") {
+    if (!agent || agent.role === "ADMIN") {
       return NextResponse.json(
         {
-          error: `No agent account found for "${parsed.data.name}". Use Agent Sign Up to create one.`,
+          error: `No team account found for "${parsed.data.name}".`,
         },
         { status: 404 }
       );
