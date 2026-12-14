@@ -143,13 +143,9 @@ export async function PATCH(
 
   if (
     auth.user.role === "TEAM_LEAD" &&
-    (parsed.data.name !== undefined ||
-      parsed.data.approvalStatus !== undefined ||
-      parsed.data.leadsAllowed !== undefined ||
-      parsed.data.dailyTargetAmount !== undefined ||
-      parsed.data.monthlyTargetAmount !== undefined ||
-      parsed.data.password !== undefined ||
-      parsed.data.passwordResetAction !== undefined)
+    Object.entries(parsed.data).some(
+      ([key, value]) => key !== "isActive" && value !== undefined
+    )
   ) {
     return NextResponse.json(
       { error: "Team Leads can only pause or resume agents." },
@@ -167,8 +163,14 @@ export async function PATCH(
     `SELECT "id", "role", "registeredIp", "lastSeenAt", "pendingPasswordHash" FROM "User" WHERE "id" = $1`,
     [id]
   );
-  if (!existing) {
+  if (!existing || (auth.user.role === "TEAM_LEAD" && existing.role !== "AGENT")) {
     return NextResponse.json({ error: "Team member not found" }, { status: 404 });
+  }
+  if (existing.role === "ADMIN") {
+    return NextResponse.json(
+      { error: "Admin accounts cannot be modified here." },
+      { status: 403 }
+    );
   }
 
   const onlineNow = isAgentOnline(existing.lastSeenAt);
@@ -176,7 +178,21 @@ export async function PATCH(
   let revokeSessions = false;
 
   if (parsed.data.name) {
-    nextData.name = parsed.data.name.trim();
+    const trimmedName = parsed.data.name.trim();
+    const nameConflict = await queryOne<{ id: string }>(
+      `SELECT "id" FROM "User"
+       WHERE LOWER("name") = LOWER($1)
+         AND "approvalStatus" IN ('APPROVED', 'PENDING')
+         AND "id" <> $2`,
+      [trimmedName, id]
+    );
+    if (nameConflict) {
+      return NextResponse.json(
+        { error: `An account named "${trimmedName}" already exists.` },
+        { status: 409 }
+      );
+    }
+    nextData.name = trimmedName;
   }
   if (parsed.data.email !== undefined) {
     nextData.email = parsed.data.email ? parsed.data.email.trim().toLowerCase() : null;
@@ -356,7 +372,7 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireSession(["ADMIN", "TEAM_LEAD"]);
+  const auth = await requireSession(["ADMIN"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await context.params;
@@ -376,6 +392,12 @@ export async function DELETE(
 
   if (!existing) {
     return NextResponse.json({ error: "Team member not found" }, { status: 404 });
+  }
+  if (existing.role === "ADMIN") {
+    return NextResponse.json(
+      { error: "Admin accounts cannot be deleted." },
+      { status: 403 }
+    );
   }
 
   if (existing.assignedLeadsCount > 0 || existing.submittedOrdersCount > 0) {

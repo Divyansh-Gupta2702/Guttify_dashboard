@@ -6,7 +6,7 @@ import { parseJsonBody } from "@/lib/http";
 import { generateId, query, queryOne, withTransaction } from "@/lib/db";
 
 export async function GET(request: Request) {
-  const auth = await requireSession();
+  const auth = await requireSession(["ADMIN", "TEAM_LEAD", "AGENT"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { searchParams } = new URL(request.url);

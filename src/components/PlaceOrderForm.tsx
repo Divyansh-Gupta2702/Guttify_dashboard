@@ -90,6 +90,8 @@ export function PlaceOrderForm({
   const [shippingArea, setShippingArea] = useState(
     initialValue?.shippingArea ?? ""
   );
+  const [areaOptions, setAreaOptions] = useState<string[]>([]);
+  const [customAreaMode, setCustomAreaMode] = useState(false);
   const [shippingCity, setShippingCity] = useState(
     initialValue?.shippingCity ?? ""
   );
@@ -133,33 +135,8 @@ export function PlaceOrderForm({
         const json = await res.json();
         const products: CatalogProduct[] = json.products ?? [];
         if (!cancelled) setCatalog(products);
-
-        if (!products.some((product) => product.handle.startsWith("guttify-"))) {
-          setSyncingCatalog(true);
-          const syncRes = await fetch("/api/products/sync", { method: "POST" });
-          if (!syncRes.ok) {
-            const error = await syncRes.json().catch(() => ({}));
-            if (!cancelled) {
-              setFormError(
-                error.error || "Could not load Guttify products. Try Sync Catalog."
-              );
-            }
-            return;
-          }
-          const syncResult = await syncRes.json().catch(() => ({}));
-          if (syncResult.errors?.length && !cancelled) {
-            setFormError(syncResult.errors.join(" "));
-          }
-          const refreshed = await fetch("/api/products");
-          if (refreshed.ok) {
-            const refreshedJson = await refreshed.json();
-            if (!cancelled) setCatalog(refreshedJson.products ?? []);
-          }
-        }
       } catch {
         // The product form remains usable with the locally stored catalog.
-      } finally {
-        if (!cancelled) setSyncingCatalog(false);
       }
     }
     void loadCatalog();
@@ -266,14 +243,21 @@ export function PlaceOrderForm({
         configured: Boolean(data.configured),
         message: data.message,
       });
-      if (data.area && !shippingArea.trim()) {
-        setShippingArea(data.area);
+      const areas: string[] = Array.isArray(data.areas)
+        ? data.areas.filter((a: unknown): a is string => typeof a === "string" && a.trim().length > 0)
+        : data.area
+          ? [data.area]
+          : [];
+      setAreaOptions(areas);
+      if (areas.length > 0) {
+        setCustomAreaMode(false);
+        setShippingArea((prev) => (prev.trim() ? prev : areas[0]));
       }
       if (data.valid) {
-        if (data.city && !shippingCity.trim()) {
+        if (data.city) {
           setShippingCity(data.city);
         }
-        if (data.state && !shippingState.trim()) {
+        if (data.state) {
           setShippingState(data.state);
         }
       }
@@ -582,7 +566,13 @@ export function PlaceOrderForm({
               value={shippingPincode}
               onChange={(e) => {
                 const digits = e.target.value.replace(/\D/g, "").slice(0, 6);
-                if (digits !== shippingPincode) setShippingArea("");
+                if (digits !== shippingPincode) {
+                  setShippingArea("");
+                  setAreaOptions([]);
+                  setCustomAreaMode(false);
+                  setShippingCity("");
+                  setShippingState("");
+                }
                 setShippingPincode(digits);
                 if (digits.length === 6) {
                   verifyPincode(digits);
@@ -625,16 +615,61 @@ export function PlaceOrderForm({
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-700">
-          Area / Locality
-        </label>
-        <input
-          type="text"
-          value={shippingArea}
-          onChange={(e) => setShippingArea(e.target.value)}
-          placeholder="Auto-filled from pincode; edit if needed"
-          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
-        />
+        <div className="mb-1 flex items-center justify-between">
+          <label className="block text-xs font-semibold text-slate-700">
+            Area / Locality
+          </label>
+          {areaOptions.length > 0 && customAreaMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setCustomAreaMode(false);
+                setShippingArea((prev) =>
+                  areaOptions.includes(prev) ? prev : areaOptions[0]
+                );
+              }}
+              className="text-[11px] font-semibold text-indigo-600 hover:underline"
+            >
+              Choose from {areaOptions.length} area{areaOptions.length === 1 ? "" : "s"}
+            </button>
+          )}
+        </div>
+        {areaOptions.length > 0 && !customAreaMode ? (
+          <select
+            value={
+              shippingArea && !areaOptions.includes(shippingArea)
+                ? shippingArea
+                : shippingArea || areaOptions[0]
+            }
+            onChange={(e) => {
+              if (e.target.value === "__CUSTOM__") {
+                setCustomAreaMode(true);
+                setShippingArea("");
+              } else {
+                setShippingArea(e.target.value);
+              }
+            }}
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+          >
+            {shippingArea && !areaOptions.includes(shippingArea) && (
+              <option value={shippingArea}>{shippingArea}</option>
+            )}
+            {areaOptions.map((area) => (
+              <option key={area} value={area}>
+                {area}
+              </option>
+            ))}
+            <option value="__CUSTOM__">Other (type manually)...</option>
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={shippingArea}
+            onChange={(e) => setShippingArea(e.target.value)}
+            placeholder="Auto-filled from pincode; edit if needed"
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+          />
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

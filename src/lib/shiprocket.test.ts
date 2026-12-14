@@ -100,7 +100,7 @@ describe("Shiprocket pincode validation", () => {
       });
 
     const res = await validatePincodeWithShiprocket("110001");
-    expect(res).toEqual({
+    expect(res).toMatchObject({
       valid: true,
       configured: true,
       pincode: "110001",
@@ -140,7 +140,7 @@ describe("Shiprocket pincode validation", () => {
     });
 
     const res = await validatePincodeWithShiprocket("400050");
-    expect(res).toEqual({
+    expect(res).toMatchObject({
       valid: true,
       configured: true,
       pincode: "400050",
@@ -150,7 +150,7 @@ describe("Shiprocket pincode validation", () => {
     });
   });
 
-  it("marks pincode invalid when Shiprocket returns no matching couriers", async () => {
+  it("re-verifies via India Post API and caches when Shiprocket returns no matching couriers", async () => {
     mockQueryOne
       .mockResolvedValueOnce({
         id: 1,
@@ -162,14 +162,86 @@ describe("Shiprocket pincode validation", () => {
       })
       .mockResolvedValueOnce(null);
 
-    mockFetch.mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
         status: 200,
-        data: { available_courier_companies: [] },
-      }),
+        json: async () => ({
+          status: 200,
+          data: { available_courier_companies: [] },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [
+          {
+            Status: "Success",
+            PostOffice: [
+              {
+                Name: "Gurgaon Sector 14",
+                DeliveryStatus: "Delivery",
+                District: "Gurugram",
+                State: "Haryana",
+              },
+              {
+                Name: "Gurgaon Kutchery",
+                DeliveryStatus: "Non-Delivery",
+                District: "Gurugram",
+                State: "Haryana",
+              },
+            ],
+          },
+        ],
+      });
+
+    const res = await validatePincodeWithShiprocket("122001");
+    expect(res).toMatchObject({
+      valid: true,
+      configured: true,
+      pincode: "122001",
+      city: "Gurugram",
+      state: "Haryana",
+      area: "Gurgaon Sector 14",
+      areas: ["Gurgaon Sector 14", "Gurgaon Kutchery"],
     });
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO "PincodeCache"'),
+      expect.arrayContaining([
+        "122001",
+        "Gurugram",
+        "Haryana",
+        "Gurgaon Sector 14",
+      ])
+    );
+  });
+
+  it("marks pincode invalid when both Shiprocket and India Post fail", async () => {
+    mockQueryOne
+      .mockResolvedValueOnce({
+        id: 1,
+        email: "api@lifechart.in",
+        password: "secret",
+        pickupPostcode: "110030",
+        token: "cached-jwt",
+        tokenFetchedAt: new Date(),
+      })
+      .mockResolvedValueOnce(null);
+
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 200,
+          data: { available_courier_companies: [] },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [{ Status: "Error", PostOffice: null }],
+      });
 
     const res = await validatePincodeWithShiprocket("999999");
     expect(res.valid).toBe(false);

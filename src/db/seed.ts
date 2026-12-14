@@ -163,10 +163,12 @@ CREATE TABLE IF NOT EXISTS "PincodeCache" (
   "city" TEXT,
   "state" TEXT,
   "area" TEXT,
+  "areas" JSONB,
   "message" TEXT NOT NULL,
   "checkedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE "PincodeCache" ADD COLUMN IF NOT EXISTS "area" TEXT;
+ALTER TABLE "PincodeCache" ADD COLUMN IF NOT EXISTS "areas" JSONB;
 
 CREATE TABLE IF NOT EXISTS "SyncLog" (
   "id" TEXT PRIMARY KEY,

@@ -52,7 +52,11 @@ export async function POST(request: Request) {
       role: string;
       approvalStatus: string;
     }>(
-      `SELECT "id", "name", "role", "approvalStatus" FROM "User" WHERE LOWER("name") = LOWER($1)`,
+      `SELECT "id", "name", "role", "approvalStatus"
+       FROM "User"
+       WHERE LOWER("name") = LOWER($1)
+       ORDER BY CASE WHEN "approvalStatus" = 'APPROVED' THEN 0 WHEN "approvalStatus" = 'PENDING' THEN 1 ELSE 2 END
+       LIMIT 1`,
       [parsed.data.name]
     );
 

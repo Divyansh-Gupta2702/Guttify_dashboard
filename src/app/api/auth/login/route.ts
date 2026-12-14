@@ -124,7 +124,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Your account is pending Manager approval. Ask your Manager to approve your IP in Gmail & Agents settings.",
+            "Your account is pending Manager approval. Ask your Manager to approve your account in Gmail & Team settings.",
         },
         { status: 403 }
       );
