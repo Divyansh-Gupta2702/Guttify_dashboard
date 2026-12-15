@@ -5,13 +5,28 @@ import { SHIPMENT_STATUSES } from "@/lib/constants";
 import { handleOrderDispatched } from "@/lib/distribution";
 import { parseJsonBody } from "@/lib/http";
 import { type DbClient, pool, query, queryOne, withTransaction } from "@/lib/db";
+import {
+  isValidIndianPincodeFormat,
+  validatePincodeWithShiprocket,
+} from "@/lib/shiprocket";
 
 const orderActionSchema = z.object({
-  action: z.enum(["CONFIRM", "DISPATCH", "CANCEL", "UPDATE_SHIPMENT"]),
+  action: z.enum([
+    "CONFIRM",
+    "DISPATCH",
+    "CANCEL",
+    "UPDATE_SHIPMENT",
+    "UPDATE_ADDRESS",
+  ]),
   shipmentStatus: z.enum(SHIPMENT_STATUSES).optional(),
   courierName: z.string().trim().max(120).optional(),
   trackingNumber: z.string().trim().max(120).optional(),
   managerNotes: z.string().trim().max(1000).optional(),
+  shippingAddress: z.string().trim().min(2).max(500).optional(),
+  shippingArea: z.string().trim().max(120).optional(),
+  shippingCity: z.string().trim().max(120).optional(),
+  shippingState: z.string().trim().max(120).optional(),
+  shippingPincode: z.string().trim().max(12).optional(),
 });
 
 async function fetchOrderWithRelations(db: DbClient, orderId: string) {
@@ -70,13 +85,26 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid order action" }, { status: 400 });
   }
 
-  const { action, shipmentStatus, courierName, trackingNumber, managerNotes } = parsed.data;
+  const {
+    action,
+    shipmentStatus,
+    courierName,
+    trackingNumber,
+    managerNotes,
+    shippingAddress,
+    shippingArea,
+    shippingCity,
+    shippingState,
+    shippingPincode,
+  } = parsed.data;
 
   const role = auth.user.role;
   const actionAllowed =
     role === "ADMIN" ||
     (role === "CONFIRMATION_EXECUTIVE" &&
-      (action === "CONFIRM" || action === "CANCEL")) ||
+      (action === "CONFIRM" ||
+        action === "CANCEL" ||
+        action === "UPDATE_ADDRESS")) ||
     (role === "DISPATCH_EXECUTIVE" && action === "DISPATCH") ||
     (role === "LOGISTICS_EXECUTIVE" && action === "UPDATE_SHIPMENT");
 
@@ -105,6 +133,72 @@ export async function PATCH(
     const order = await fetchOrderWithRelations(pool, id);
     if (role === "CONFIRMATION_EXECUTIVE" && order) {
       delete order.trackingNumber;
+      delete order.courierName;
+    }
+    return NextResponse.json({ order });
+  }
+
+  if (action === "UPDATE_ADDRESS") {
+    if (existing.status === "DISPATCHED" || existing.status === "CANCELLED") {
+      return NextResponse.json(
+        {
+          error: `Cannot edit shipping address for an order in ${existing.status} state.`,
+        },
+        { status: 400 }
+      );
+    }
+    const cleanAddress = shippingAddress?.trim() || "";
+    if (cleanAddress.length < 2) {
+      return NextResponse.json(
+        { error: "Shipping address is required (at least 2 characters)." },
+        { status: 400 }
+      );
+    }
+    const rawPin =
+      shippingPincode?.trim() ||
+      cleanAddress.match(/\b[1-9][0-9]{5}\b/)?.[0] ||
+      "";
+    let validatedPincode: string | null = null;
+    if (rawPin) {
+      if (!isValidIndianPincodeFormat(rawPin)) {
+        return NextResponse.json(
+          { error: "Delivery pincode must be a valid 6-digit Indian pincode." },
+          { status: 400 }
+        );
+      }
+      const check = await validatePincodeWithShiprocket(rawPin);
+      if (check.configured && !check.valid) {
+        return NextResponse.json(
+          { error: check.message || "Invalid delivery pincode in Shiprocket." },
+          { status: 400 }
+        );
+      }
+      validatedPincode = rawPin;
+    }
+
+    await query(
+      `UPDATE "Order"
+       SET "shippingAddress" = $1,
+           "shippingArea" = $2,
+           "shippingCity" = $3,
+           "shippingState" = $4,
+           "shippingPincode" = $5,
+           "updatedAt" = $6
+       WHERE "id" = $7`,
+      [
+        cleanAddress,
+        shippingArea?.trim() || null,
+        shippingCity?.trim() || null,
+        shippingState?.trim() || null,
+        validatedPincode,
+        now,
+        id,
+      ]
+    );
+    const order = await fetchOrderWithRelations(pool, id);
+    if (role === "CONFIRMATION_EXECUTIVE" && order) {
+      delete order.trackingNumber;
+      delete order.courierName;
     }
     return NextResponse.json({ order });
   }
@@ -228,5 +322,9 @@ export async function PATCH(
     const { assignedCount } = await handleOrderDispatched(tx);
     return { order: updated, assignedUnassignedCount: assignedCount };
   });
+  if (role === "CONFIRMATION_EXECUTIVE" && order) {
+    delete order.trackingNumber;
+    delete order.courierName;
+  }
   return NextResponse.json({ order, assignedUnassignedCount });
 }

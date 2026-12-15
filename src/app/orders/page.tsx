@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Check,
+  MapPin,
   PackageCheck,
   Pencil,
   Plus,
@@ -82,6 +83,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
   // Edit Order modal state
   const [editingOrder, setEditingOrder] = useState<OrderRecord | null>(null);
   const [addingOrderForLead, setAddingOrderForLead] = useState(false);
+  const [editingAddressOnly, setEditingAddressOnly] = useState(false);
   const [editOrderError, setEditOrderError] = useState<string | null>(null);
 
   // Dispatch modal state
@@ -207,6 +209,33 @@ function OrdersContent({ user }: { user: ClientUser }) {
     if (!editingOrder) return;
     setEditOrderError(null);
     setBusy(true);
+
+    if (editingAddressOnly) {
+      const res = await fetch(`/api/orders/${editingOrder.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_ADDRESS",
+          shippingAddress: payload.shippingAddress,
+          shippingArea: payload.shippingArea,
+          shippingCity: payload.shippingCity,
+          shippingState: payload.shippingState,
+          shippingPincode: payload.shippingPincode,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setEditingOrder(null);
+        setEditingAddressOnly(false);
+        setToast("Shipping address updated!");
+        await loadOrders();
+      } else {
+        setEditOrderError(json.error || "Failed to update shipping address.");
+      }
+      setBusy(false);
+      return;
+    }
+
     const isReorder = editingOrder.status === "CANCELLED";
     const isAdditionalOrder = addingOrderForLead;
     const summaryLabel = payload.items
@@ -470,12 +499,12 @@ function OrdersContent({ user }: { user: ClientUser }) {
                     minute: "2-digit",
                   })}
                 </span>
-                {order.courierName && (
+                {order.courierName &&
+                  user.role !== "CONFIRMATION_EXECUTIVE" && (
                   <span className="inline-flex flex-wrap items-center gap-2 font-medium text-emerald-700">
                     <span>
                       {order.courierName}
                       {user.role !== "AGENT" &&
-                        user.role !== "CONFIRMATION_EXECUTIVE" &&
                         order.trackingNumber &&
                         ` • Tracking: ${order.trackingNumber}`}
                     </span>
@@ -493,6 +522,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   disabled={busy}
                   onClick={() => {
                     setAddingOrderForLead(false);
+                    setEditingAddressOnly(false);
                     setEditOrderError(null);
                     setEditingOrder(order);
                   }}
@@ -508,6 +538,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   disabled={busy}
                   onClick={() => {
                     setAddingOrderForLead(false);
+                    setEditingAddressOnly(false);
                     setEditOrderError(null);
                     setEditingOrder(order);
                   }}
@@ -522,6 +553,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   disabled={busy}
                   onClick={() => {
                     setEditOrderError(null);
+                    setEditingAddressOnly(false);
                     setAddingOrderForLead(true);
                     setEditingOrder(order);
                   }}
@@ -536,6 +568,24 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 user.role === "DISPATCH_EXECUTIVE" ||
                 user.role === "LOGISTICS_EXECUTIVE") && (
                 <>
+                  {(user.role === "ADMIN" ||
+                    user.role === "CONFIRMATION_EXECUTIVE") &&
+                    order.status !== "DISPATCHED" &&
+                    order.status !== "CANCELLED" && (
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          setAddingOrderForLead(false);
+                          setEditingAddressOnly(true);
+                          setEditOrderError(null);
+                          setEditingOrder(order);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <MapPin className="h-3.5 w-3.5" /> Edit Address
+                      </button>
+                    )}
+
                   {(user.role === "ADMIN" ||
                     user.role === "CONFIRMATION_EXECUTIVE") &&
                     order.status === "PENDING_CONFIRMATION" && (
@@ -709,7 +759,9 @@ function OrdersContent({ user }: { user: ClientUser }) {
           <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                {addingOrderForLead
+                {editingAddressOnly
+                  ? "Edit Shipping Address"
+                  : addingOrderForLead
                   ? "Place Another Order"
                   : editingOrder.status === "CANCELLED"
                   ? "Reorder Cancelled Order"
@@ -721,6 +773,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 onClick={() => {
                   setEditingOrder(null);
                   setAddingOrderForLead(false);
+                  setEditingAddressOnly(false);
                 }}
                 className="text-slate-400 hover:text-slate-600"
               >
@@ -735,11 +788,17 @@ function OrdersContent({ user }: { user: ClientUser }) {
             )}
 
             <PlaceOrderForm
-              key={editingOrder.id + "-modal-edit"}
+              key={
+                editingOrder.id +
+                (editingAddressOnly ? "-modal-address" : "-modal-edit")
+              }
+              addressOnly={editingAddressOnly}
               onSubmit={handleEditOrderSubmit}
               submitting={busy}
               submitLabel={
-                addingOrderForLead
+                editingAddressOnly
+                  ? "Save Updated Address"
+                  : addingOrderForLead
                   ? "Place Another Order"
                   : editingOrder.status === "CANCELLED"
                   ? "Place Reorder & Send to Manager"

@@ -71,11 +71,13 @@ export function PlaceOrderForm({
   submitting,
   submitLabel = "Place Order & Send to Manager",
   initialValue,
+  addressOnly = false,
 }: {
   onSubmit: (payload: PlaceOrderPayload) => Promise<void>;
   submitting: boolean;
   submitLabel?: string;
   initialValue?: PlaceOrderPayload;
+  addressOnly?: boolean;
 }) {
   const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
@@ -127,6 +129,7 @@ export function PlaceOrderForm({
   const pinReqSeqRef = useRef(0);
 
   useEffect(() => {
+    if (addressOnly) return;
     let cancelled = false;
     async function loadCatalog() {
       try {
@@ -143,7 +146,7 @@ export function PlaceOrderForm({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [addressOnly]);
 
   async function handleRefreshCatalog() {
     setSyncingCatalog(true);
@@ -276,22 +279,26 @@ export function PlaceOrderForm({
     e.preventDefault();
     setFormError(null);
 
-    const cleanedItems = rows
-      .filter((r) => r.productName.trim().length > 0)
-      .map((r) => ({
-        productId: r.productId,
-        productName: r.productName.trim(),
-        quantity: Math.max(1, Number(r.quantity) || 1),
-        unitPrice: Math.max(0, Number(r.unitPrice) || 0),
-      }));
+    const cleanedItems = addressOnly
+      ? initialValue?.items ?? []
+      : rows
+          .filter((r) => r.productName.trim().length > 0)
+          .map((r) => ({
+            productId: r.productId,
+            productName: r.productName.trim(),
+            quantity: Math.max(1, Number(r.quantity) || 1),
+            unitPrice: Math.max(0, Number(r.unitPrice) || 0),
+          }));
 
-    if (cleanedItems.length === 0) {
+    if (!addressOnly && cleanedItems.length === 0) {
       setFormError("Please enter or select at least one product.");
       return;
     }
 
-    const total = Number(effectiveTotal);
-    if (!Number.isFinite(total) || total <= 0) {
+    const total = addressOnly
+      ? initialValue?.totalAmount ?? 0
+      : Number(effectiveTotal);
+    if (!addressOnly && (!Number.isFinite(total) || total <= 0)) {
       setFormError("Total amount must be greater than ₹0.");
       return;
     }
@@ -342,28 +349,33 @@ export function PlaceOrderForm({
 
   return (
     <form onSubmit={handleFormSubmit} className="space-y-3">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-bold tracking-wide text-indigo-950 uppercase">
-          Order Products (LifeChart Ayurveda)
-        </span>
-        <button
-          type="button"
-          onClick={handleRefreshCatalog}
-          disabled={syncingCatalog}
-          className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:underline disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`h-3 w-3 ${syncingCatalog ? "animate-spin" : ""}`}
-          />
-          Sync Catalog ({catalog.length})
-        </button>
-      </div>
+      {!addressOnly && (
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold tracking-wide text-indigo-950 uppercase">
+            Order Products (LifeChart Ayurveda)
+          </span>
+          <button
+            type="button"
+            onClick={handleRefreshCatalog}
+            disabled={syncingCatalog}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:underline disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3 w-3 ${syncingCatalog ? "animate-spin" : ""}`}
+            />
+            Sync Catalog ({catalog.length})
+          </button>
+        </div>
+      )}
 
       {formError && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
           {formError}
         </div>
       )}
+
+      {!addressOnly && (
+        <>
 
       <div className="space-y-2.5">
         {rows.map((row, idx) => {
@@ -550,6 +562,8 @@ export function PlaceOrderForm({
           className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-indigo-500"
         />
       </div>
+        </>
+      )}
 
       <div>
         <label className="mb-1 block text-xs font-semibold text-slate-700">
@@ -840,7 +854,11 @@ export function PlaceOrderForm({
         disabled={submitting}
         className="w-full rounded-lg bg-indigo-600 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
       >
-        {submitting ? "Placing Order..." : submitLabel}
+        {submitting
+          ? addressOnly
+            ? "Saving Address..."
+            : "Placing Order..."
+          : submitLabel}
       </button>
     </form>
   );

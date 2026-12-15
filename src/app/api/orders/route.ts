@@ -100,6 +100,9 @@ export async function GET(request: Request) {
     ) {
       delete safeOrderFields.trackingNumber;
     }
+    if (auth.user.role === "CONFIRMATION_EXECUTIVE") {
+      delete safeOrderFields.courierName;
+    }
     return {
       ...safeOrderFields,
       lead: lead_id
