@@ -223,7 +223,7 @@ async function main() {
     );
   }
 
-  console.log("Seeded Lifechart Dashboard PostgreSQL database.");
+  console.log("Seeded Guttify Dashboard PostgreSQL database.");
 }
 
 main()

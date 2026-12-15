@@ -68,7 +68,7 @@ describe("SMTP mailer helper", () => {
 
     await sendManagerPasswordResetOtpEmail({
       toEmail: "tech@lifechart.com",
-      managerName: "Lifechart Manager",
+      managerName: "Guttify Manager",
       otp: "123456",
       expiresMinutes: 15,
     });
@@ -87,7 +87,7 @@ describe("SMTP mailer helper", () => {
     expect(mockSendMail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: "tech@lifechart.com",
-        from: '"Lifechart Dashboard" <support@lifechart.com>',
+        from: '"Guttify Dashboard" <support@lifechart.com>',
       })
     );
   });

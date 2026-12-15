@@ -90,7 +90,7 @@ export default function LoginPage() {
 
     refreshMyIp();
     try {
-      const saved = window.localStorage.getItem("lifechart_dashboard_remember_identifier");
+      const saved = window.localStorage.getItem("guttify_dashboard_remember_identifier");
       if (saved) {
         setIdentifier(saved);
         setRememberMe(true);
@@ -127,11 +127,11 @@ export default function LoginPage() {
       try {
         if (rememberMe) {
           window.localStorage.setItem(
-            "lifechart_dashboard_remember_identifier",
+            "guttify_dashboard_remember_identifier",
             targetIdentifier.trim()
           );
         } else {
-          window.localStorage.removeItem("lifechart_dashboard_remember_identifier");
+          window.localStorage.removeItem("guttify_dashboard_remember_identifier");
         }
       } catch {
         // Ignore storage access errors
@@ -313,7 +313,7 @@ export default function LoginPage() {
               First-Time Manager Setup
             </h1>
             <p className="mt-1.5 text-sm text-slate-500">
-              Create the initial Manager account for Lifechart Dashboard.
+              Create the initial Manager account for Guttify Dashboard.
             </p>
           </div>
           {error && (
@@ -332,7 +332,7 @@ export default function LoginPage() {
                 minLength={2}
                 value={setupName}
                 onChange={(e) => setSetupName(e.target.value)}
-                placeholder="e.g. Lifechart Manager"
+                placeholder="e.g. Guttify Manager"
                 className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
@@ -345,7 +345,7 @@ export default function LoginPage() {
                 required
                 value={setupEmail}
                 onChange={(e) => setSetupEmail(e.target.value)}
-                placeholder="manager@lifechart.com"
+                placeholder="manager@guttify.com"
                 className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
@@ -384,7 +384,7 @@ export default function LoginPage() {
             <Mail className="h-6 w-6" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Lifechart Dashboard</h1>
+            <h1 className="text-xl font-bold text-slate-900">Guttify Dashboard</h1>
             <p className="text-xs text-slate-500">
               Gmail Lead Scraper &amp; Order Dispatch Service
             </p>
@@ -472,7 +472,7 @@ export default function LoginPage() {
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                  placeholder="Agent Name or tech@lifechart.com"
+                  placeholder="Agent Name or Manager Email"
                 />
               </div>
             </div>
@@ -689,7 +689,7 @@ export default function LoginPage() {
                       value={managerResetEmail}
                       onChange={(e) => setManagerResetEmail(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                      placeholder="tech@lifechart.com"
+                      placeholder="Enter manager email"
                     />
                   </div>
                 </div>

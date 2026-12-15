@@ -90,7 +90,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(502, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          error: "Upstream Lifechart Dashboard server unreachable",
+          error: "Upstream Guttify Dashboard server unreachable",
         })
       );
     } else if (!res.destroyed) {

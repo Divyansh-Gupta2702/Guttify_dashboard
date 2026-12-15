@@ -18,7 +18,7 @@ export interface SessionPayload {
 
 const KNOWN_WEAK_SECRETS = new Set([
   "change-this-to-a-long-random-secret",
-  "dev-lifechart-dashboard-secret-change-in-production-32chars",
+  "dev-guttify-dashboard-secret-change-in-production-32chars",
   "replace-with-a-long-random-secret",
 ]);
 
@@ -35,7 +35,7 @@ function getAuthSecret(): Uint8Array {
     );
   }
   const secret =
-    configured || "dev-lifechart-dashboard-secret-change-in-production-32chars";
+    configured || "dev-guttify-dashboard-secret-change-in-production-32chars";
   return new TextEncoder().encode(secret);
 }
 

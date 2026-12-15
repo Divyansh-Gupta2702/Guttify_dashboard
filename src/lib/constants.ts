@@ -62,7 +62,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
-export const SESSION_COOKIE_NAME = "lifechart_dashboard_session";
+export const SESSION_COOKIE_NAME = "guttify_dashboard_session";
 
 export const DEFAULT_GMAIL_SEARCH_QUERY =
   'from:facebookmail.com OR from:privyr.com OR subject:"New lead" OR subject:"Assigned Lead"';
