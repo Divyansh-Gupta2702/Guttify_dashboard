@@ -10,10 +10,18 @@ import {
   validatePincodeWithShiprocket,
 } from "@/lib/shiprocket";
 
+const ALLOWED_COURIER_PARTNERS = new Set([
+  "Shiprocket",
+  "DTDC",
+  "Speedpost",
+  "Delhivery",
+]);
+
 const orderActionSchema = z.object({
   action: z.enum([
     "CONFIRM",
     "DISPATCH",
+    "UPDATE_DISPATCH",
     "CANCEL",
     "UPDATE_SHIPMENT",
     "UPDATE_ADDRESS",
@@ -65,12 +73,13 @@ export async function PATCH(
   const existing = await queryOne<{
     id: string;
     status: string;
+    shipmentStatus: string | null;
     courierName: string | null;
     trackingNumber: string | null;
     confirmedAt: Date | null;
     managerNotes: string | null;
   }>(
-    `SELECT "id", "status", "courierName", "trackingNumber", "confirmedAt", "managerNotes" FROM "Order" WHERE "id" = $1`,
+    `SELECT "id", "status", "shipmentStatus", "courierName", "trackingNumber", "confirmedAt", "managerNotes" FROM "Order" WHERE "id" = $1`,
     [id]
   );
   if (!existing) {
@@ -105,7 +114,8 @@ export async function PATCH(
       (action === "CONFIRM" ||
         action === "CANCEL" ||
         action === "UPDATE_ADDRESS")) ||
-    (role === "DISPATCH_EXECUTIVE" && action === "DISPATCH") ||
+    (role === "DISPATCH_EXECUTIVE" &&
+      (action === "DISPATCH" || action === "UPDATE_DISPATCH")) ||
     (role === "LOGISTICS_EXECUTIVE" && action === "UPDATE_SHIPMENT");
 
   if (!actionAllowed) {
@@ -227,6 +237,15 @@ export async function PATCH(
         { status: 400 }
       );
     }
+    if (!ALLOWED_COURIER_PARTNERS.has(courierName.trim())) {
+      return NextResponse.json(
+        {
+          error:
+            "Courier partner must be one of: Shiprocket, DTDC, Speedpost, or Delhivery.",
+        },
+        { status: 400 }
+      );
+    }
 
     const { order, assignedUnassignedCount } = await withTransaction(
       async (tx) => {
@@ -258,6 +277,56 @@ export async function PATCH(
       }
     );
     return NextResponse.json({ order, assignedUnassignedCount });
+  }
+
+  if (action === "UPDATE_DISPATCH") {
+    if (
+      existing.status !== "DISPATCHED" ||
+      existing.shipmentStatus !== "IN_TRANSIT"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Dispatch details can only be edited while the order is In Transit.",
+        },
+        { status: 400 }
+      );
+    }
+    if (!courierName?.trim() || !trackingNumber?.trim()) {
+      return NextResponse.json(
+        { error: "Courier name and tracking number are required." },
+        { status: 400 }
+      );
+    }
+    if (!ALLOWED_COURIER_PARTNERS.has(courierName.trim())) {
+      return NextResponse.json(
+        {
+          error:
+            "Courier partner must be one of: Shiprocket, DTDC, Speedpost, or Delhivery.",
+        },
+        { status: 400 }
+      );
+    }
+
+    await query(
+      `UPDATE "Order"
+       SET "courierName" = $1,
+           "trackingNumber" = $2,
+           "managerNotes" = $3,
+           "updatedAt" = $4
+       WHERE "id" = $5`,
+      [
+        courierName.trim(),
+        trackingNumber.trim(),
+        managerNotes !== undefined
+          ? managerNotes.trim() || null
+          : existing.managerNotes,
+        now,
+        id,
+      ]
+    );
+    const order = await fetchOrderWithRelations(pool, id);
+    return NextResponse.json({ order });
   }
 
   if (action === "UPDATE_SHIPMENT") {

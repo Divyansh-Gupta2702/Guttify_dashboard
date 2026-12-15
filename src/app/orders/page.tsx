@@ -14,6 +14,12 @@ import {
   XCircle,
 } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import {
+  COURIER_PARTNERS,
+  CourierLogo,
+  CourierPartner,
+  CourierPartnerSelect,
+} from "@/components/CourierPartnerSelect";
 import { PlaceOrderForm, PlaceOrderPayload } from "@/components/PlaceOrderForm";
 import { OrderStatusBadge, ShipmentStatusBadge } from "@/components/StatusBadge";
 import { ORDER_STATUS_LABELS, ORDER_STATUSES } from "@/lib/constants";
@@ -88,7 +94,8 @@ function OrdersContent({ user }: { user: ClientUser }) {
 
   // Dispatch modal state
   const [dispatchOrder, setDispatchOrder] = useState<OrderRecord | null>(null);
-  const [courierName, setCourierName] = useState("BlueDart Express");
+  const [editingDispatch, setEditingDispatch] = useState(false);
+  const [courierName, setCourierName] = useState<CourierPartner>(COURIER_PARTNERS[0]);
   const [trackingNumber, setTrackingNumber] = useState("");
 
   async function handleUpdateShipment(
@@ -280,11 +287,12 @@ function OrdersContent({ user }: { user: ClientUser }) {
     e.preventDefault();
     if (!dispatchOrder) return;
     setBusy(true);
+    const isEditing = editingDispatch;
     const res = await fetch(`/api/orders/${dispatchOrder.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        action: "DISPATCH",
+        action: isEditing ? "UPDATE_DISPATCH" : "DISPATCH",
         courierName,
         trackingNumber,
         managerNotes,
@@ -293,17 +301,23 @@ function OrdersContent({ user }: { user: ClientUser }) {
     if (res.ok) {
       const data = await res.json();
       setDispatchOrder(null);
+      setEditingDispatch(false);
       setTrackingNumber("");
       setManagerNotes("");
       setToast(
-        data.assignedUnassignedCount > 0
-          ? `Order dispatched! ${data.assignedUnassignedCount} unassigned lead(s) assigned.`
-          : "Order dispatched! Dashboard conversion rates updated."
+        isEditing
+          ? "Dispatch details updated!"
+          : data.assignedUnassignedCount > 0
+            ? `Order dispatched! ${data.assignedUnassignedCount} unassigned lead(s) assigned.`
+            : "Order dispatched! Dashboard conversion rates updated."
       );
       await loadOrders();
     } else {
       const json = await res.json().catch(() => ({}));
-      setToast(json.error || "Failed to dispatch order.");
+      setToast(
+        json.error ||
+          (isEditing ? "Failed to update dispatch details." : "Failed to dispatch order.")
+      );
     }
     setBusy(false);
   }
@@ -502,11 +516,14 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 {order.courierName &&
                   user.role !== "CONFIRMATION_EXECUTIVE" && (
                   <span className="inline-flex flex-wrap items-center gap-2 font-medium text-emerald-700">
-                    <span>
-                      {order.courierName}
-                      {user.role !== "AGENT" &&
-                        order.trackingNumber &&
-                        ` • Tracking: ${order.trackingNumber}`}
+                    <span className="inline-flex items-center gap-1.5">
+                      <CourierLogo name={order.courierName} className="h-4 w-4 shrink-0" />
+                      <span>
+                        {order.courierName}
+                        {user.role !== "AGENT" &&
+                          order.trackingNumber &&
+                          ` • Tracking: ${order.trackingNumber}`}
+                      </span>
                     </span>
                     <ShipmentStatusBadge status={order.shipmentStatus} />
                   </span>
@@ -604,12 +621,38 @@ function OrdersContent({ user }: { user: ClientUser }) {
                       <button
                         disabled={busy}
                         onClick={() => {
+                          setEditingDispatch(false);
                           setDispatchOrder(order);
+                          setCourierName(COURIER_PARTNERS[0]);
                           setTrackingNumber("");
+                          setManagerNotes("");
                         }}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                       >
                         <Truck className="h-3.5 w-3.5" /> Dispatch Order
+                      </button>
+                    )}
+
+                  {(user.role === "ADMIN" ||
+                    user.role === "DISPATCH_EXECUTIVE") &&
+                    order.status === "DISPATCHED" &&
+                    order.shipmentStatus === "IN_TRANSIT" && (
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingDispatch(true);
+                          setDispatchOrder(order);
+                          setCourierName(
+                            COURIER_PARTNERS.includes(order.courierName as CourierPartner)
+                              ? (order.courierName as CourierPartner)
+                              : COURIER_PARTNERS[0]
+                          );
+                          setTrackingNumber(order.trackingNumber || "");
+                          setManagerNotes(order.managerNotes || "");
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit Dispatch
                       </button>
                     )}
 
@@ -846,11 +889,15 @@ function OrdersContent({ user }: { user: ClientUser }) {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                Dispatch Order — {dispatchOrder.lead.name}
+                {editingDispatch ? "Edit Dispatch Details" : "Dispatch Order"} —{" "}
+                {dispatchOrder.lead.name}
               </h3>
               <button
                 type="button"
-                onClick={() => setDispatchOrder(null)}
+                onClick={() => {
+                  setDispatchOrder(null);
+                  setEditingDispatch(false);
+                }}
                 className="text-slate-400 hover:text-slate-600"
               >
                 <X className="h-5 w-5" />
@@ -866,13 +913,9 @@ function OrdersContent({ user }: { user: ClientUser }) {
               <label className="mb-1 block text-xs font-semibold text-slate-700">
                 Courier Partner *
               </label>
-              <input
-                type="text"
-                required
+              <CourierPartnerSelect
                 value={courierName}
-                onChange={(e) => setCourierName(e.target.value)}
-                placeholder="BlueDart, Delhivery, DTDC..."
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                onChange={setCourierName}
               />
             </div>
 
@@ -906,7 +949,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setDispatchOrder(null)}
+                onClick={() => {
+                  setDispatchOrder(null);
+                  setEditingDispatch(false);
+                }}
                 className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
               >
                 Cancel
@@ -916,7 +962,8 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 disabled={busy}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
-                <Truck className="h-3.5 w-3.5" /> Confirm &amp; Dispatch
+                <Truck className="h-3.5 w-3.5" />{" "}
+                {editingDispatch ? "Save Dispatch Details" : "Confirm & Dispatch"}
               </button>
             </div>
           </form>
