@@ -3,6 +3,7 @@ import { z } from "zod";
 import { hashPassword, requireSession } from "@/lib/auth";
 import { queryOne } from "@/lib/db";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 
 const updateStaffSchema = z.object({
   isActive: z.boolean().optional(),
@@ -75,5 +76,6 @@ export async function PATCH(
     values
   );
 
+  emitRealtimeEvent("agents", "updated");
   return NextResponse.json({ user: updated });
 }

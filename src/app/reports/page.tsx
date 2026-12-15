@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import type { DashboardAnalytics } from "@/lib/analytics";
 
 function getCurrentMonthValue(): string {
@@ -18,21 +19,28 @@ function ReportsContent({ user }: { user: ClientUser }) {
   const [data, setData] = useState<DashboardAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const loadReport = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/dashboard?month=${encodeURIComponent(month)}`);
-      if (res.ok) {
-        setData(await res.json());
+  const loadReport = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await fetch(`/api/dashboard?month=${encodeURIComponent(month)}`);
+        if (res.ok) {
+          setData(await res.json());
+        }
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [month]);
+    },
+    [month]
+  );
 
   useEffect(() => {
     loadReport();
   }, [loadReport]);
+
+  useRealtimeEvents(["orders", "leads", "agents"], () => {
+    void loadReport(true);
+  });
 
   if (user.role !== "ADMIN" && user.role !== "TEAM_LEAD") {
     return (

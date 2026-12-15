@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth";
+import { emitRealtimeEvent } from "@/lib/events";
 import { syncGmailLeads } from "@/lib/gmail";
 
 export async function POST() {
@@ -8,6 +9,7 @@ export async function POST() {
 
   try {
     const result = await syncGmailLeads("MANUAL");
+    emitRealtimeEvent("leads", "synced");
     return NextResponse.json(result);
   } catch (err) {
     const message =

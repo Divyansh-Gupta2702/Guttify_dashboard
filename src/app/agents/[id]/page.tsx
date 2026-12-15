@@ -12,6 +12,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { AppShell, type ClientUser } from "@/components/AppShell";
+import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import { USER_ROLE_LABELS, type UserRole } from "@/lib/constants";
 
 interface RecentLead {
@@ -78,45 +79,54 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
   const [otherAgents, setOtherAgents] = useState<AgentOption[]>([]);
   const [reassignTarget, setReassignTarget] = useState<string>("");
 
-  const loadAgent = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [res, listRes] = await Promise.all([
-        fetch(`/api/agents/${agentId}`, { cache: "no-store" }),
-        fetch("/api/agents", { cache: "no-store" }),
-      ]);
-      if (res.ok) {
-        const json = await res.json();
-        const a: AgentDetail = json.agent;
-        setAgent(a);
-        setLeadsAllowed(
-          a.leadsAllowed === null || a.leadsAllowed === undefined
-            ? ""
-            : String(a.leadsAllowed)
-        );
-        setDailyTarget(String(a.dailyTargetAmount ?? 5000));
-        setMonthlyTarget(String(a.monthlyTargetAmount ?? 150000));
-        setIpInput(a.registeredIp ?? "");
-        setNameInput(a.name ?? "");
-        setRoleInput(a.role ?? "AGENT");
-      } else {
-        setAgent(null);
+  const loadAgent = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const [res, listRes] = await Promise.all([
+          fetch(`/api/agents/${agentId}`, { cache: "no-store" }),
+          fetch("/api/agents", { cache: "no-store" }),
+        ]);
+        if (res.ok) {
+          const json = await res.json();
+          const a: AgentDetail = json.agent;
+          setAgent(a);
+          if (!silent) {
+            setLeadsAllowed(
+              a.leadsAllowed === null || a.leadsAllowed === undefined
+                ? ""
+                : String(a.leadsAllowed)
+            );
+            setDailyTarget(String(a.dailyTargetAmount ?? 5000));
+            setMonthlyTarget(String(a.monthlyTargetAmount ?? 150000));
+            setIpInput(a.registeredIp ?? "");
+            setNameInput(a.name ?? "");
+            setRoleInput(a.role ?? "AGENT");
+          }
+        } else if (!silent) {
+          setAgent(null);
+        }
+        if (listRes.ok) {
+          const listJson = await listRes.json();
+          const activeOthers = (listJson.agents ?? []).filter(
+            (a: AgentOption) => a.id !== agentId && a.approvalStatus === "APPROVED"
+          );
+          setOtherAgents(activeOthers);
+        }
+      } finally {
+        if (!silent) setLoading(false);
       }
-      if (listRes.ok) {
-        const listJson = await listRes.json();
-        const activeOthers = (listJson.agents ?? []).filter(
-          (a: AgentOption) => a.id !== agentId && a.approvalStatus === "APPROVED"
-        );
-        setOtherAgents(activeOthers);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [agentId]);
+    },
+    [agentId]
+  );
 
   useEffect(() => {
     loadAgent();
   }, [loadAgent]);
+
+  useRealtimeEvents(["agents", "leads", "orders"], () => {
+    void loadAgent(true);
+  });
 
   if (user.role !== "ADMIN" && user.role !== "TEAM_LEAD") {
     return (

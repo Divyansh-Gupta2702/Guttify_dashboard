@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { SHIPMENT_STATUSES } from "@/lib/constants";
 import { handleOrderDispatched } from "@/lib/distribution";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 import { type DbClient, pool, query, queryOne, withTransaction } from "@/lib/db";
 import {
   isValidIndianPincodeFormat,
@@ -145,6 +146,7 @@ export async function PATCH(
       delete order.trackingNumber;
       delete order.courierName;
     }
+    emitRealtimeEvent("orders", "confirmed");
     return NextResponse.json({ order });
   }
 
@@ -210,6 +212,7 @@ export async function PATCH(
       delete order.trackingNumber;
       delete order.courierName;
     }
+    emitRealtimeEvent("orders", "address_updated");
     return NextResponse.json({ order });
   }
 
@@ -276,6 +279,10 @@ export async function PATCH(
         return { order: updated, assignedUnassignedCount: assignedCount };
       }
     );
+    emitRealtimeEvent("orders", "dispatched");
+    if (assignedUnassignedCount > 0) {
+      emitRealtimeEvent("leads", "distributed");
+    }
     return NextResponse.json({ order, assignedUnassignedCount });
   }
 
@@ -326,6 +333,7 @@ export async function PATCH(
       ]
     );
     const order = await fetchOrderWithRelations(pool, id);
+    emitRealtimeEvent("orders", "dispatch_updated");
     return NextResponse.json({ order });
   }
 
@@ -363,6 +371,7 @@ export async function PATCH(
       ]
     );
     const order = await fetchOrderWithRelations(pool, id);
+    emitRealtimeEvent("orders", "shipment_updated");
     return NextResponse.json({ order });
   }
 
@@ -394,6 +403,10 @@ export async function PATCH(
   if (role === "CONFIRMATION_EXECUTIVE" && order) {
     delete order.trackingNumber;
     delete order.courierName;
+  }
+  emitRealtimeEvent("orders", "cancelled");
+  if (assignedUnassignedCount > 0) {
+    emitRealtimeEvent("leads", "distributed");
   }
   return NextResponse.json({ order, assignedUnassignedCount });
 }

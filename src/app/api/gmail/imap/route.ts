@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { connectGmailImap } from "@/lib/gmail";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 
 const imapConnectSchema = z.object({
   emailAddress: z.string().trim().email().max(254),
@@ -29,6 +30,7 @@ export async function POST(request: Request) {
 
   try {
     const result = await connectGmailImap(parsed.data);
+    emitRealtimeEvent("settings", "gmail_connected");
     return NextResponse.json({
       connected: true,
       authMethod: "IMAP",

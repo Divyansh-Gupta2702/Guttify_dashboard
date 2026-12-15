@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqualStrings } from "@/lib/crypto";
 import { resolveGmailConnection, syncGmailLeads } from "@/lib/gmail";
+import { emitRealtimeEvent } from "@/lib/events";
 import { expireOfflineAgents } from "@/lib/presence";
 import { pool } from "@/lib/db";
 
@@ -29,6 +30,9 @@ export async function POST(request: Request) {
 
   try {
     const result = await syncGmailLeads("AUTO");
+    if (result.leadsCreated > 0) {
+      emitRealtimeEvent("leads", "auto_synced");
+    }
     return NextResponse.json({ skipped: false, ...result });
   } catch (err) {
     const message =

@@ -130,6 +130,11 @@ app.prepare().then(() => {
       req.headers["x-real-ip"] = normalized;
     }
 
+    if (req.url?.startsWith("/api/events")) {
+      req.setTimeout(0);
+      res.setTimeout(0);
+    }
+
     handle(req, res);
   });
 

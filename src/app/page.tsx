@@ -13,6 +13,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import type { DashboardAnalytics } from "@/lib/analytics";
 import { LEAD_STATUS_LABELS, LeadStatus } from "@/lib/constants";
 
@@ -27,21 +28,28 @@ function DashboardContent({ user }: { user: ClientUser }) {
     text: string;
   } | null>(null);
 
-  const loadAnalytics = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/dashboard?range=${range}`);
-      if (res.ok) {
-        setData(await res.json());
+  const loadAnalytics = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await fetch(`/api/dashboard?range=${range}`);
+        if (res.ok) {
+          setData(await res.json());
+        }
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [range]);
+    },
+    [range]
+  );
 
   useEffect(() => {
     loadAnalytics();
   }, [loadAnalytics]);
+
+  useRealtimeEvents(["leads", "orders", "agents"], () => {
+    void loadAnalytics(true);
+  });
 
   async function handleSyncGmail() {
     setActionBusy(true);

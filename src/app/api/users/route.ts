@@ -3,6 +3,7 @@ import { z } from "zod";
 import { hashPassword, requireSession } from "@/lib/auth";
 import { generateId, query, queryOne } from "@/lib/db";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 
 const STAFF_ROLES = ["TEAM_LEAD"] as const;
 
@@ -26,6 +27,7 @@ export async function GET() {
      ORDER BY "isActive" DESC, "createdAt" ASC`
   );
 
+  emitRealtimeEvent("agents", "created");
   return NextResponse.json({ users: res.rows });
 }
 
@@ -58,7 +60,8 @@ export async function POST(request: Request) {
 
   const parsed = createStaffSchema.safeParse(body.data);
   if (!parsed.success) {
-    return NextResponse.json(
+    emitRealtimeEvent("agents", "created");
+  return NextResponse.json(
       {
         error:
           parsed.error.issues[0]?.message ||
@@ -75,7 +78,8 @@ export async function POST(request: Request) {
     [normalizedEmail]
   );
   if (existing) {
-    return NextResponse.json(
+    emitRealtimeEvent("agents", "created");
+  return NextResponse.json(
       { error: `An account with email ${normalizedEmail} already exists.` },
       { status: 409 }
     );
@@ -100,6 +104,7 @@ export async function POST(request: Request) {
     [generateId(), parsed.data.name, normalizedEmail, passwordHash, parsed.data.role]
   );
 
+  emitRealtimeEvent("agents", "created");
   return NextResponse.json(
     {
       user,

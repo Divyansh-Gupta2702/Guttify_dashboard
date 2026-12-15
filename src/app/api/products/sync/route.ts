@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth";
+import { emitRealtimeEvent } from "@/lib/events";
 import { syncProductCatalog } from "@/lib/products";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -19,6 +20,7 @@ export async function POST() {
 
   try {
     const result = await syncProductCatalog();
+    emitRealtimeEvent("products", "synced");
     return NextResponse.json(result);
   } catch (err) {
     const message =

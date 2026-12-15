@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hashPassword } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 import { getClientIpFromRequest } from "@/lib/ip";
 import { generateId, query, queryOne } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -86,6 +87,7 @@ export async function POST(request: Request) {
       [generateId(), parsed.data.name, clientIp, passwordHash]
     );
 
+    emitRealtimeEvent("agents", "registered");
     return NextResponse.json(
       {
         user,

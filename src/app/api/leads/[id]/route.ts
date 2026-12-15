@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { LEAD_STATUSES } from "@/lib/constants";
 import { distributeUnassignedLeads } from "@/lib/distribution";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 import { type DbClient, generateId, pool, queryOne, withTransaction } from "@/lib/db";
 import {
   isValidIndianPincodeFormat,
@@ -502,6 +503,10 @@ export async function PATCH(
       );
     });
 
+    emitRealtimeEvent("leads", "updated");
+    if (order) {
+      emitRealtimeEvent("orders", "submitted");
+    }
     return NextResponse.json({ lead: updated });
   } catch (err) {
     const message =

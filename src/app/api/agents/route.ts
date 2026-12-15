@@ -4,6 +4,7 @@ import { hashPassword, requireSession } from "@/lib/auth";
 import { distributeUnassignedLeads } from "@/lib/distribution";
 import { generateId, pool, query, queryOne, withTransaction } from "@/lib/db";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 import { isPrivateOrLoopbackIp, normalizeIp } from "@/lib/ip";
 import { USER_ROLES } from "@/lib/constants";
 import { expireOfflineAgents, isAgentOnline } from "@/lib/presence";
@@ -164,6 +165,11 @@ export async function POST(request: Request) {
       return { agent: createdRes.rows[0], assignedUnassignedCount: assignedCount };
     }
   );
+
+  emitRealtimeEvent("agents", "created");
+  if (assignedUnassignedCount > 0) {
+    emitRealtimeEvent("leads", "distributed");
+  }
 
   return NextResponse.json(
     { agent, assignedUnassignedCount },

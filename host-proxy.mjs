@@ -81,9 +81,11 @@ const server = http.createServer((req, res) => {
     }
   );
 
-  proxyReq.setTimeout(30_000, () => {
-    proxyReq.destroy(new Error("Upstream timeout"));
-  });
+  if (!req.url?.startsWith("/api/events")) {
+    proxyReq.setTimeout(30_000, () => {
+      proxyReq.destroy(new Error("Upstream timeout"));
+    });
+  }
 
   proxyReq.on("error", () => {
     if (!res.headersSent) {

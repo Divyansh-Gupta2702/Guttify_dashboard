@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import { PlaceOrderForm, PlaceOrderPayload } from "@/components/PlaceOrderForm";
 import { LeadStatusBadge, OrderStatusBadge } from "@/components/StatusBadge";
 import { LEAD_STATUS_LABELS, LEAD_STATUSES } from "@/lib/constants";
@@ -119,29 +120,36 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const [newCampaign, setNewCampaign] = useState("");
   const [toast, setToast] = useState<string | null>(null);
 
-  const loadLeads = useCallback(async () => {
-    setLoading(true);
-    const params = new URLSearchParams();
-    params.set("page", String(page));
-    params.set("pageSize", "50");
-    if (statusFilter !== "ALL") params.set("status", statusFilter);
-    if (agentFilter) params.set("agentId", agentFilter);
-    if (dateFilter) params.set("date", dateFilter);
-    if (search.trim()) params.set("search", search.trim());
+  const loadLeads = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      const params = new URLSearchParams();
+      params.set("page", String(page));
+      params.set("pageSize", "50");
+      if (statusFilter !== "ALL") params.set("status", statusFilter);
+      if (agentFilter) params.set("agentId", agentFilter);
+      if (dateFilter) params.set("date", dateFilter);
+      if (search.trim()) params.set("search", search.trim());
 
-    const res = await fetch(`/api/leads?${params.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
-      setLeads(json.leads);
-      setTotalPages(json.totalPages ?? 1);
-      setTotalLeads(json.total ?? json.leads.length);
-    }
-    setLoading(false);
-  }, [statusFilter, agentFilter, dateFilter, search, page]);
+      const res = await fetch(`/api/leads?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        setLeads(json.leads);
+        setTotalPages(json.totalPages ?? 1);
+        setTotalLeads(json.total ?? json.leads.length);
+      }
+      if (!silent) setLoading(false);
+    },
+    [statusFilter, agentFilter, dateFilter, search, page]
+  );
 
   useEffect(() => {
     loadLeads();
   }, [loadLeads]);
+
+  useRealtimeEvents(["leads", "orders", "agents"], () => {
+    void loadLeads(true);
+  });
 
   useEffect(() => {
     if (user.role === "ADMIN" || user.role === "TEAM_LEAD") {

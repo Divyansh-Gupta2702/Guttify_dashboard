@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import { USER_ROLE_LABELS, type UserRole } from "@/lib/constants";
 
 interface GmailStatus {
@@ -117,7 +118,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
   const [srPassword, setSrPassword] = useState("");
   const [srPickup, setSrPickup] = useState("110030");
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (silent = false) => {
     const [gRes, aRes, uRes, ipRes, srRes] = await Promise.all([
       fetch("/api/gmail/status"),
       fetch("/api/agents"),
@@ -134,7 +135,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
       setSrConnected(Boolean(srJson.connected));
       setSrSource(srJson.source ?? null);
       if (srJson.email) setSrEmail((prev) => prev || srJson.email);
-      if (srJson.pickupPostcode) setSrPickup(srJson.pickupPostcode);
+      if (!silent && srJson.pickupPostcode) setSrPickup(srJson.pickupPostcode);
     }
     if (ipRes.ok) {
       const ipJson = await ipRes.json();
@@ -144,9 +145,11 @@ function SettingsContent({ user }: { user: ClientUser }) {
     if (gRes.ok) {
       const gJson = (await gRes.json()) as GmailStatus;
       setGmail(gJson);
-      setSearchQuery(gJson.searchQuery);
-      setAutoSyncEnabled(gJson.autoSyncEnabled ?? true);
-      setAutoSyncInterval(gJson.autoSyncIntervalMinutes ?? 2);
+      if (!silent) {
+        setSearchQuery(gJson.searchQuery);
+        setAutoSyncEnabled(gJson.autoSyncEnabled ?? true);
+        setAutoSyncInterval(gJson.autoSyncIntervalMinutes ?? 2);
+      }
       if (gJson.emailAddress) {
         setImapEmail((prev) => prev || gJson.emailAddress || "");
       }
@@ -155,17 +158,36 @@ function SettingsContent({ user }: { user: ClientUser }) {
       const aJson = await aRes.json();
       const list = aJson.agents as AgentRow[];
       setAgents(list);
-      const draft: Record<string, { leadsAllowed: string; dailyTarget: string; monthlyTarget: string }> = {};
-      for (const ag of list) {
-        draft[ag.id] = {
-          leadsAllowed: ag.leadsAllowed === null ? "" : String(ag.leadsAllowed),
-          dailyTarget: String(ag.dailyTargetAmount ?? 5000),
-          monthlyTarget: String(ag.monthlyTargetAmount ?? 150000),
-        };
-      }
-      setAgentEdits(draft);
+      setAgentEdits((prev) => {
+        if (!silent) {
+          const draft: Record<string, { leadsAllowed: string; dailyTarget: string; monthlyTarget: string }> = {};
+          for (const ag of list) {
+            draft[ag.id] = {
+              leadsAllowed: ag.leadsAllowed === null ? "" : String(ag.leadsAllowed),
+              dailyTarget: String(ag.dailyTargetAmount ?? 5000),
+              monthlyTarget: String(ag.monthlyTargetAmount ?? 150000),
+            };
+          }
+          return draft;
+        }
+        const next = { ...prev };
+        for (const ag of list) {
+          if (!next[ag.id]) {
+            next[ag.id] = {
+              leadsAllowed: ag.leadsAllowed === null ? "" : String(ag.leadsAllowed),
+              dailyTarget: String(ag.dailyTargetAmount ?? 5000),
+              monthlyTarget: String(ag.monthlyTargetAmount ?? 150000),
+            };
+          }
+        }
+        return next;
+      });
     }
   }, []);
+
+  useRealtimeEvents(["agents", "settings", "products"], () => {
+    if (user.role === "ADMIN") void loadAll(true);
+  });
 
   useEffect(() => {
     if (user.role !== "ADMIN") return;

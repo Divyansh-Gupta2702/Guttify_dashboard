@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Globe, Search, Users } from "lucide-react";
 import { AppShell, type ClientUser } from "@/components/AppShell";
+import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import { USER_ROLE_LABELS, type UserRole } from "@/lib/constants";
 
 interface AgentRow {
@@ -81,8 +82,8 @@ function AgentsListContent({ user }: { user: ClientUser }) {
     user.role === "ADMIN" ? "AGENT" : "ALL"
   );
 
-  const loadAgents = useCallback(async () => {
-    setLoading(true);
+  const loadAgents = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch("/api/agents", { cache: "no-store" });
       if (res.ok) {
@@ -90,13 +91,17 @@ function AgentsListContent({ user }: { user: ClientUser }) {
         setAgents(json.agents ?? []);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     loadAgents();
   }, [loadAgents]);
+
+  useRealtimeEvents(["agents", "leads", "orders"], () => {
+    void loadAgents(true);
+  });
 
   if (user.role !== "ADMIN" && user.role !== "TEAM_LEAD") {
     return (

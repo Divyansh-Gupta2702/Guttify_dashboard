@@ -14,6 +14,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import {
   COURIER_PARTNERS,
   CourierLogo,
@@ -122,29 +123,36 @@ function OrdersContent({ user }: { user: ClientUser }) {
   const [busy, setBusy] = useState(false);
   const [shipmentFilter, setShipmentFilter] = useState<string>("ALL");
 
-  const loadOrders = useCallback(async () => {
-    setLoading(true);
-    const params = new URLSearchParams();
-    params.set("page", String(page));
-    params.set("pageSize", "50");
-    if (statusFilter !== "ALL") params.set("status", statusFilter);
-    if (shipmentFilter !== "ALL") params.set("shipmentStatus", shipmentFilter);
-    if (user.role === "AGENT" && search.trim()) {
-      params.set("search", search.trim());
-    }
-    const res = await fetch(`/api/orders?${params.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
-      setOrders(json.orders);
-      setTotalPages(json.totalPages ?? 1);
-      setTotalOrders(json.total ?? json.orders.length);
-    }
-    setLoading(false);
-  }, [statusFilter, shipmentFilter, page, search, user.role]);
+  const loadOrders = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      const params = new URLSearchParams();
+      params.set("page", String(page));
+      params.set("pageSize", "50");
+      if (statusFilter !== "ALL") params.set("status", statusFilter);
+      if (shipmentFilter !== "ALL") params.set("shipmentStatus", shipmentFilter);
+      if (user.role === "AGENT" && search.trim()) {
+        params.set("search", search.trim());
+      }
+      const res = await fetch(`/api/orders?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        setOrders(json.orders);
+        setTotalPages(json.totalPages ?? 1);
+        setTotalOrders(json.total ?? json.orders.length);
+      }
+      if (!silent) setLoading(false);
+    },
+    [statusFilter, shipmentFilter, page, search, user.role]
+  );
 
   useEffect(() => {
     loadOrders();
   }, [loadOrders]);
+
+  useRealtimeEvents(["orders", "leads"], () => {
+    void loadOrders(true);
+  });
 
   async function handleOrderAction(
     orderId: string,

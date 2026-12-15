@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { assignLeadRoundRobin } from "@/lib/distribution";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 import { generateId, query, queryOne, withTransaction } from "@/lib/db";
 
 export async function GET(request: Request) {
@@ -201,5 +202,6 @@ export async function POST(request: Request) {
     };
   });
 
+  emitRealtimeEvent("leads", "created");
   return NextResponse.json({ lead: created }, { status: 201 });
 }

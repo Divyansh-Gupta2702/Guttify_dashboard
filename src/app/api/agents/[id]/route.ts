@@ -3,6 +3,7 @@ import { z } from "zod";
 import { hashPassword, requireSession } from "@/lib/auth";
 import { distributeUnassignedLeads } from "@/lib/distribution";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 import { isPrivateOrLoopbackIp, normalizeIp } from "@/lib/ip";
 import { USER_ROLES } from "@/lib/constants";
 import { isAgentOnline } from "@/lib/presence";
@@ -365,6 +366,10 @@ export async function PATCH(
     }
   );
 
+  emitRealtimeEvent("agents", "updated");
+  if (assignedUnassignedCount > 0 || parsed.data.reassignOpenLeadsTo !== undefined) {
+    emitRealtimeEvent("leads", "distributed");
+  }
   return NextResponse.json({ agent, assignedUnassignedCount });
 }
 
@@ -411,5 +416,6 @@ export async function DELETE(
   }
 
   await query(`DELETE FROM "User" WHERE "id" = $1`, [id]);
+  emitRealtimeEvent("agents", "deleted");
   return NextResponse.json({ ok: true });
 }

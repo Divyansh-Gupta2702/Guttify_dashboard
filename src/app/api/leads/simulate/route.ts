@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { assignLeadRoundRobin } from "@/lib/distribution";
 import { parseMetaLeadEmail } from "@/lib/email-parser";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 import { generateId, query, queryOne, withTransaction } from "@/lib/db";
 import { buildSimulatedMetaEmail } from "@/lib/simulator";
 
@@ -115,6 +116,10 @@ export async function POST(request: Request) {
       errors.length > 0 ? errors.join("; ") : null,
     ]
   );
+
+  if (createdLeads.length > 0) {
+    emitRealtimeEvent("leads", "simulated");
+  }
 
   return NextResponse.json({
     leadsCreated: createdLeads.length,

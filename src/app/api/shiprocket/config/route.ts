@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/http";
+import { emitRealtimeEvent } from "@/lib/events";
 import { query, queryOne } from "@/lib/db";
 import { connectShiprocket } from "@/lib/shiprocket";
 
@@ -64,6 +65,7 @@ export async function POST(request: Request) {
 
   try {
     const result = await connectShiprocket(parsed.data);
+    emitRealtimeEvent("settings", "shiprocket_connected");
     return NextResponse.json({
       connected: true,
       email: result.email,
@@ -87,5 +89,6 @@ export async function DELETE() {
      SET "email" = NULL, "password" = NULL, "token" = NULL, "tokenFetchedAt" = NULL, "updatedAt" = NOW()`
   );
 
+  emitRealtimeEvent("settings", "shiprocket_disconnected");
   return NextResponse.json({ ok: true });
 }
