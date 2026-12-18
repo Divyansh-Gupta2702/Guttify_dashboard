@@ -143,13 +143,6 @@ function printConfirmedOrderSlip(order: OrderRecord) {
       border: 1px solid #d1d5db;
       padding: 20px 24px;
     }
-    .header-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 16px;
-      font-weight: 600;
-    }
     .section {
       margin-bottom: 16px;
     }
@@ -164,9 +157,9 @@ function printConfirmedOrderSlip(order: OrderRecord) {
 </head>
 <body>
   <div class="slip">
-    <div class="header-row">
-      <span>Order Date :- ${escapeHtml(orderDate)}</span>
-      <span>(${escapeHtml(medicineNames)})</span>
+    <div class="section">
+      <div class="line"><span class="bold">Order Date :-</span> ${escapeHtml(orderDate)}</div>
+      <div class="line"><span class="bold">Products :-</span> ${escapeHtml(medicineNames)}</div>
     </div>
 
     <div class="section">
