@@ -36,6 +36,8 @@ export interface PlaceOrderPayload {
   shippingCity?: string;
   shippingState?: string;
   shippingPincode?: string;
+  paymentMethod?: "COD" | "PREPAID";
+  tokenAmount?: number;
 }
 
 interface LineRow {
@@ -108,6 +110,14 @@ export function PlaceOrderForm({
     initialValue?.shippingPincode ??
       initialValue?.shippingAddress?.match(/\b[1-9][0-9]{5}\b/)?.[0] ??
       ""
+  );
+  const [paymentMethod, setPaymentMethod] = useState<"COD" | "PREPAID">(
+    initialValue?.paymentMethod === "PREPAID" ? "PREPAID" : "COD"
+  );
+  const [tokenAmount, setTokenAmount] = useState<string>(
+    initialValue?.tokenAmount && initialValue.tokenAmount > 0
+      ? String(initialValue.tokenAmount)
+      : ""
   );
   const [pinStatus, setPinStatus] = useState<{
     checking: boolean;
@@ -303,6 +313,14 @@ export function PlaceOrderForm({
       return;
     }
 
+    const parsedToken = tokenAmount.trim()
+      ? Math.max(0, Number(tokenAmount) || 0)
+      : 0;
+    if (!addressOnly && parsedToken > total) {
+      setFormError("Token money cannot exceed the final order amount.");
+      return;
+    }
+
     const cleanPin = shippingPincode.trim();
     if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
       setFormError("Please enter a valid 6-digit delivery pincode.");
@@ -344,6 +362,8 @@ export function PlaceOrderForm({
       shippingCity: shippingCity.trim(),
       shippingState: shippingState.trim(),
       shippingPincode: cleanPin,
+      paymentMethod,
+      tokenAmount: parsedToken,
     });
   }
 
@@ -561,6 +581,64 @@ export function PlaceOrderForm({
           placeholder="Total Order Amount"
           className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-indigo-500"
         />
+      </div>
+
+      <div>
+        <label className="mb-1 block text-xs font-semibold text-slate-700">
+          Payment Method *
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              { value: "COD", label: "COD (Cash on Delivery)" },
+              { value: "PREPAID", label: "Prepaid (Online Paid)" },
+            ] as const
+          ).map((opt) => {
+            const active = paymentMethod === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setPaymentMethod(opt.value)}
+                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                  active
+                    ? "border-indigo-600 bg-indigo-50 text-indigo-800"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-semibold text-slate-700">
+          Token Money / Advance Paid (₹) (optional)
+        </label>
+        <input
+          type="number"
+          min={0}
+          step="0.01"
+          value={tokenAmount}
+          onChange={(e) => setTokenAmount(e.target.value)}
+          placeholder="0 (if no advance paid)"
+          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+        />
+        {Number(tokenAmount) > 0 && Number(effectiveTotal) > 0 && (
+          <div className="mt-1 text-[11px] font-medium text-indigo-700">
+            Prepaid (Token): ₹
+            {Math.min(
+              Number(effectiveTotal),
+              Math.max(0, Number(tokenAmount) || 0)
+            ).toLocaleString("en-IN")}{" "}
+            • Remaining COD: ₹
+            {Math.max(
+              0,
+              Number(effectiveTotal) - (Number(tokenAmount) || 0)
+            ).toLocaleString("en-IN")}
+          </div>
+        )}
       </div>
         </>
       )}

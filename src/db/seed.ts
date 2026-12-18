@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS "Lead" (
   "campaignName" TEXT,
   "formName" TEXT,
   "city" TEXT,
+  "disease" TEXT,
   "notes" TEXT,
   "rawEmailSnippet" TEXT,
   "status" TEXT NOT NULL DEFAULT 'NEW',
@@ -56,6 +57,7 @@ CREATE TABLE IF NOT EXISTS "Lead" (
   "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE "Lead" ADD COLUMN IF NOT EXISTS "disease" TEXT;
 CREATE INDEX IF NOT EXISTS "Lead_status_idx" ON "Lead"("status");
 CREATE INDEX IF NOT EXISTS "Lead_assignedAgentId_idx" ON "Lead"("assignedAgentId");
 CREATE INDEX IF NOT EXISTS "Lead_receivedAt_idx" ON "Lead"("receivedAt");
@@ -83,6 +85,8 @@ CREATE TABLE IF NOT EXISTS "Order" (
   "shippingCity" TEXT,
   "shippingState" TEXT,
   "shippingPincode" TEXT,
+  "paymentMethod" TEXT NOT NULL DEFAULT 'COD',
+  "tokenAmount" DOUBLE PRECISION NOT NULL DEFAULT 0,
   "status" TEXT NOT NULL DEFAULT 'PENDING_CONFIRMATION',
   "courierName" TEXT,
   "trackingNumber" TEXT,
@@ -99,6 +103,8 @@ ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "shipmentStatus" TEXT;
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "shippingArea" TEXT;
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "deliveredAt" TIMESTAMPTZ;
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "rtoAt" TIMESTAMPTZ;
+ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "paymentMethod" TEXT NOT NULL DEFAULT 'COD';
+ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "tokenAmount" DOUBLE PRECISION NOT NULL DEFAULT 0;
 ALTER TABLE "Order" DROP CONSTRAINT IF EXISTS "Order_leadId_key";
 DROP INDEX IF EXISTS "Order_leadId_key";
 CREATE INDEX IF NOT EXISTS "Order_leadId_idx" ON "Order"("leadId");

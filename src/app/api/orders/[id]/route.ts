@@ -234,9 +234,9 @@ export async function PATCH(
         { status: 400 }
       );
     }
-    if (!courierName?.trim() || !trackingNumber?.trim()) {
+    if (!courierName?.trim()) {
       return NextResponse.json(
-        { error: "Courier name and tracking number are required to dispatch." },
+        { error: "Courier name is required to dispatch." },
         { status: 400 }
       );
     }
@@ -269,7 +269,7 @@ export async function PATCH(
             existing.confirmedAt ?? now,
             now,
             courierName.trim(),
-            trackingNumber.trim(),
+            trackingNumber?.trim() || null,
             managerNotes?.trim() || existing.managerNotes,
             id,
           ]
@@ -299,9 +299,9 @@ export async function PATCH(
         { status: 400 }
       );
     }
-    if (!courierName?.trim() || !trackingNumber?.trim()) {
+    if (!courierName?.trim()) {
       return NextResponse.json(
-        { error: "Courier name and tracking number are required." },
+        { error: "Courier name is required." },
         { status: 400 }
       );
     }
@@ -324,7 +324,7 @@ export async function PATCH(
        WHERE "id" = $5`,
       [
         courierName.trim(),
-        trackingNumber.trim(),
+        trackingNumber?.trim() || null,
         managerNotes !== undefined
           ? managerNotes.trim() || null
           : existing.managerNotes,

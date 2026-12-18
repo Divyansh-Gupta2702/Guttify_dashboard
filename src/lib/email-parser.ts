@@ -5,6 +5,7 @@ export interface ParsedLead {
   campaignName?: string;
   formName?: string;
   city?: string;
+  disease?: string;
   notes?: string;
 }
 
@@ -76,7 +77,9 @@ export function parseMetaLeadEmail(
   const fields: Record<string, string> = {};
 
   for (const line of combinedLines) {
-    const match = line.match(/^([A-Za-z0-9 _/\-().]{2,40})\s*:\s*(.+)$/);
+    const match = line.match(
+      /^([\p{L}\p{M}\p{N} _/\-().]{2,60})\s*:\s*(?!\/\/)(.+)$/u
+    );
     if (!match) continue;
     const key = match[1].trim().toLowerCase();
     const val = match[2].trim();
@@ -97,13 +100,46 @@ export function parseMetaLeadEmail(
   };
 
   let name =
-    pickField(["full name", "lead name", "customer name", "name"]) ?? "";
+    pickField([
+      "full name",
+      "lead name",
+      "customer name",
+      "patient name",
+      "रोगी का नाम",
+      "नाम",
+      "name",
+    ]) ?? "";
   let phone =
-    pickField(["phone number", "phone", "mobile", "whatsapp", "contact"]) ?? "";
+    pickField([
+      "phone number",
+      "mobile number",
+      "phone",
+      "mobile",
+      "whatsapp",
+      "contact",
+      "फ़ोन नंबर",
+      "फोन नंबर",
+      "मोबाइल नंबर",
+      "मोबाइल",
+    ]) ?? "";
   let email = pickField(["email address", "email", "e-mail"]);
   const campaignName = pickField(["campaign name", "campaign", "ad name"]);
   const formName = pickField(["form name", "form", "lead form", "adset", "ad set"]);
-  const city = pickField(["city", "location", "state", "address"]);
+  const city = pickField(["city", "शहर", "location", "state", "address"]);
+  const disease = pickField([
+    "disease",
+    "problem",
+    "health issue",
+    "health problem",
+    "medical issue",
+    "symptoms",
+    "symptom",
+    "ailment",
+    "समस्या",
+    "रोग",
+    "बीमारी",
+    "तकलीफ",
+  ]);
   const notes = pickField(["notes", "message", "comments", "requirement", "inquiry"]);
 
   // Fallback regex for email if not labeled (skip forwarded headers & connector/system domains)
@@ -157,6 +193,7 @@ export function parseMetaLeadEmail(
     campaignName: campaignName?.trim() || undefined,
     formName: formName?.trim() || undefined,
     city: city?.trim() || undefined,
+    disease: disease?.trim() || undefined,
     notes: notes?.trim() || undefined,
   };
 }

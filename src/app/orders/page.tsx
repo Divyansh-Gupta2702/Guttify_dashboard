@@ -7,12 +7,15 @@ import {
   PackageCheck,
   Pencil,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Truck,
+  Upload,
   X,
   XCircle,
 } from "lucide-react";
+import type { DocketMatchResult } from "@/lib/docket-upload";
 import { AppShell, ClientUser } from "@/components/AppShell";
 import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import {
@@ -35,6 +38,8 @@ interface OrderRecord {
   shippingCity?: string | null;
   shippingState?: string | null;
   shippingPincode?: string | null;
+  paymentMethod?: string | null;
+  tokenAmount?: number | null;
   status: string;
   courierName: string | null;
   trackingNumber?: string | null;
@@ -71,6 +76,153 @@ interface OpenLeadOption {
   order: { id: string } | null;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatOrderPrintDate(dateStr: string): string {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return "";
+  const day = d.toLocaleDateString("en-GB", { day: "2-digit" });
+  const month = d.toLocaleDateString("en-GB", { month: "short" });
+  const year = d.toLocaleDateString("en-GB", { year: "numeric" });
+  return `${day} ${month}, ${year}`;
+}
+
+function printConfirmedOrderSlip(order: OrderRecord) {
+  const orderDate = formatOrderPrintDate(order.confirmedAt || order.createdAt);
+  const district = order.shippingCity || order.lead.city || "";
+  const state = order.shippingState || "";
+  const pincode = order.shippingPincode || "";
+  const area = order.shippingArea || "";
+  const address = order.shippingAddress || "";
+  const token = Math.max(0, Number(order.tokenAmount) || 0);
+  const codDue = Math.max(0, Math.round(order.totalAmount - token));
+  const amount = Number.isInteger(order.totalAmount)
+    ? String(order.totalAmount)
+    : String(Math.round(order.totalAmount));
+  const paymentMode =
+    order.paymentMethod === "PREPAID" ? "PREPAID" : "COD";
+  const paymentLine =
+    paymentMode === "COD" && token > 0
+      ? `Payment Mode - COD - ${codDue}/- (Token Paid: ₹${Math.round(token)}/-)`
+      : `Payment Mode - ${paymentMode} - ${amount}/-`;
+  const medicineNames =
+    order.items && order.items.length > 0
+      ? order.items
+          .map((item) =>
+            item.quantity > 1
+              ? `${item.productName} (×${item.quantity})`
+              : item.productName
+          )
+          .join(", ")
+      : order.productName;
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Order Slip - ${escapeHtml(order.lead.name)}</title>
+  <style>
+    @page { margin: 14mm; }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      color: #111827;
+      margin: 0;
+      padding: 16px;
+    }
+    .slip {
+      max-width: 560px;
+      border: 1px solid #d1d5db;
+      padding: 20px 24px;
+    }
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 16px;
+      font-weight: 600;
+    }
+    .section {
+      margin-bottom: 16px;
+    }
+    .line {
+      margin: 2px 0;
+      white-space: pre-wrap;
+    }
+    .bold {
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="slip">
+    <div class="header-row">
+      <span>Order Date :- ${escapeHtml(orderDate)}</span>
+      <span>(${escapeHtml(medicineNames)})</span>
+    </div>
+
+    <div class="section">
+      <div class="line"><span class="bold">Name :-</span> ${escapeHtml(order.lead.name)}</div>
+      <div class="line"><span class="bold">Contact :-</span> ${escapeHtml(order.lead.phone)}</div>
+      <div class="line"><span class="bold">Address :-</span> ${escapeHtml(address)}</div>
+      ${area ? `<div class="line"><span class="bold">Post Office / Area :-</span> ${escapeHtml(area)}</div>` : ""}
+      ${district ? `<div class="line"><span class="bold">District :-</span> ${escapeHtml(district)}</div>` : ""}
+      ${state ? `<div class="line"><span class="bold">State :-</span> ${escapeHtml(state)}</div>` : ""}
+      ${pincode ? `<div class="line"><span class="bold">Pin Code :-</span> ${escapeHtml(pincode)}</div>` : ""}
+    </div>
+
+    <div class="section bold">
+      ${escapeHtml(paymentLine)}
+    </div>
+
+    <div class="section">
+      <div class="line bold">FROM,</div>
+      <div class="line bold">Pickup and Return Address:</div>
+      <div class="line">Ideawise Technologies Pvt. Ltd.,</div>
+      <div class="line">Gurgaon sector 49 ,</div>
+      <div class="line">Pin Code 122018</div>
+      <div class="line">Mobile No.: 8929520660</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentWindow?.document;
+  if (!doc || !iframe.contentWindow) {
+    document.body.removeChild(iframe);
+    return;
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  iframe.contentWindow.focus();
+  iframe.contentWindow.print();
+  setTimeout(() => {
+    if (iframe.parentNode) {
+      iframe.parentNode.removeChild(iframe);
+    }
+  }, 1500);
+}
+
 function OrdersContent({ user }: { user: ClientUser }) {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -98,6 +250,96 @@ function OrdersContent({ user }: { user: ClientUser }) {
   const [editingDispatch, setEditingDispatch] = useState(false);
   const [courierName, setCourierName] = useState<CourierPartner>(COURIER_PARTNERS[0]);
   const [trackingNumber, setTrackingNumber] = useState("");
+
+  // Upload Docket IDs modal state
+  const [showDocketUpload, setShowDocketUpload] = useState(false);
+  const [docketResults, setDocketResults] = useState<DocketMatchResult[] | null>(
+    null
+  );
+  const [selectedAmbiguousOrders, setSelectedAmbiguousOrders] = useState<
+    Record<number, string>
+  >({});
+  const [docketUploadError, setDocketUploadError] = useState<string | null>(null);
+  const [uploadingDockets, setUploadingDockets] = useState(false);
+  const [applyingDockets, setApplyingDockets] = useState(false);
+
+  async function handleDocketFileChange(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingDockets(true);
+    setDocketUploadError(null);
+    setDocketResults(null);
+    setSelectedAmbiguousOrders({});
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      const res = await fetch("/api/orders/upload-dockets", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDocketUploadError(data.error || "Failed to parse Excel file.");
+      } else {
+        setDocketResults(data.results ?? []);
+      }
+    } catch {
+      setDocketUploadError("Network error while reading Excel file.");
+    } finally {
+      setUploadingDockets(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleApplyDockets() {
+    if (!docketResults) return;
+    const updates: Array<{ orderId: string; docketId: string }> = [];
+    for (const row of docketResults) {
+      if (row.status === "MATCHED" && row.matchedOrder) {
+        updates.push({ orderId: row.matchedOrder.id, docketId: row.docketId });
+      } else if (row.status === "AMBIGUOUS") {
+        const pickedId = selectedAmbiguousOrders[row.rowNumber];
+        if (pickedId) {
+          updates.push({ orderId: pickedId, docketId: row.docketId });
+        }
+      }
+    }
+
+    if (updates.length === 0) {
+      setDocketUploadError("No matched orders selected to update.");
+      return;
+    }
+
+    setApplyingDockets(true);
+    setDocketUploadError(null);
+    try {
+      const res = await fetch("/api/orders/upload-dockets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ updates }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDocketUploadError(data.error || "Failed to save docket IDs.");
+      } else {
+        setShowDocketUpload(false);
+        setDocketResults(null);
+        setSelectedAmbiguousOrders({});
+        setToast(
+          `Saved Docket IDs for ${data.updatedCount ?? updates.length} order(s).`
+        );
+        await loadOrders();
+      }
+    } catch {
+      setDocketUploadError("Network error while saving docket IDs.");
+    } finally {
+      setApplyingDockets(false);
+    }
+  }
 
   async function handleUpdateShipment(
     orderId: string,
@@ -356,14 +598,30 @@ function OrdersContent({ user }: { user: ClientUser }) {
           </p>
         </div>
 
-        {(user.role === "ADMIN" || user.role === "AGENT") && (
-          <button
-            onClick={openPlaceOrderModal}
-            className="inline-flex items-center gap-1.5 self-start rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
-          >
-            <Plus className="h-3.5 w-3.5" /> Place Order
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          {(user.role === "ADMIN" || user.role === "DISPATCH_EXECUTIVE") && (
+            <button
+              type="button"
+              onClick={() => {
+                setDocketUploadError(null);
+                setDocketResults(null);
+                setSelectedAmbiguousOrders({});
+                setShowDocketUpload(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 shadow-xs hover:bg-emerald-100"
+            >
+              <Upload className="h-3.5 w-3.5" /> Upload Docket IDs
+            </button>
+          )}
+          {(user.role === "ADMIN" || user.role === "AGENT") && (
+            <button
+              onClick={openPlaceOrderModal}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> Place Order
+            </button>
+          )}
+        </div>
       </div>
 
       {toast && (
@@ -512,6 +770,22 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   Agent: <strong className="text-slate-700">{order.agent.name}</strong>
                 </span>
                 <span>
+                  Payment:{" "}
+                  <strong className="text-slate-700">
+                    {order.paymentMethod === "PREPAID" ? "Prepaid" : "COD"}
+                  </strong>
+                  {(order.tokenAmount ?? 0) > 0 && (
+                    <span className="ml-1 text-indigo-700">
+                      (Token: ₹{Number(order.tokenAmount).toLocaleString("en-IN")} • COD Due: ₹
+                      {Math.max(
+                        0,
+                        order.totalAmount - Number(order.tokenAmount)
+                      ).toLocaleString("en-IN")}
+                      )
+                    </span>
+                  )}
+                </span>
+                <span>
                   Submitted:{" "}
                   {new Date(order.createdAt).toLocaleString("en-IN", {
                     day: "2-digit",
@@ -521,6 +795,14 @@ function OrdersContent({ user }: { user: ClientUser }) {
                     minute: "2-digit",
                   })}
                 </span>
+                {order.status === "CONFIRMED" &&
+                  order.trackingNumber &&
+                  (user.role === "ADMIN" ||
+                    user.role === "DISPATCH_EXECUTIVE") && (
+                    <span className="font-medium text-indigo-700">
+                      Docket ID: <strong>{order.trackingNumber}</strong>
+                    </span>
+                  )}
                 {order.courierName &&
                   user.role !== "CONFIRMATION_EXECUTIVE" && (
                   <span className="inline-flex flex-wrap items-center gap-2 font-medium text-emerald-700">
@@ -624,6 +906,21 @@ function OrdersContent({ user }: { user: ClientUser }) {
                     )}
 
                   {(user.role === "ADMIN" ||
+                    user.role === "CONFIRMATION_EXECUTIVE" ||
+                    user.role === "DISPATCH_EXECUTIVE" ||
+                    user.role === "LOGISTICS_EXECUTIVE") &&
+                    (order.status === "CONFIRMED" ||
+                      order.status === "DISPATCHED") && (
+                      <button
+                        type="button"
+                        onClick={() => printConfirmedOrderSlip(order)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Print
+                      </button>
+                    )}
+
+                  {(user.role === "ADMIN" ||
                     user.role === "DISPATCH_EXECUTIVE") &&
                     order.status === "CONFIRMED" && (
                       <button
@@ -632,7 +929,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                           setEditingDispatch(false);
                           setDispatchOrder(order);
                           setCourierName(COURIER_PARTNERS[0]);
-                          setTrackingNumber("");
+                          setTrackingNumber(order.trackingNumber || "");
                           setManagerNotes("");
                         }}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
@@ -882,6 +1179,9 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 shippingCity: editingOrder.shippingCity ?? undefined,
                 shippingState: editingOrder.shippingState ?? undefined,
                 shippingPincode: editingOrder.shippingPincode ?? undefined,
+                paymentMethod:
+                  editingOrder.paymentMethod === "PREPAID" ? "PREPAID" : "COD",
+                tokenAmount: Number(editingOrder.tokenAmount) || 0,
               }}
             />
           </div>
@@ -929,14 +1229,13 @@ function OrdersContent({ user }: { user: ClientUser }) {
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Tracking Number / AWB *
+                Tracking Number / AWB (optional)
               </label>
               <input
                 type="text"
-                required
                 value={trackingNumber}
                 onChange={(e) => setTrackingNumber(e.target.value)}
-                placeholder="AWB / Tracking ID"
+                placeholder="AWB / Tracking ID (optional)"
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
               />
             </div>
@@ -975,6 +1274,177 @@ function OrdersContent({ user }: { user: ClientUser }) {
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Upload Docket IDs Modal */}
+      {showDocketUpload && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Upload Docket IDs (Excel / CSV)
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Upload a spreadsheet with a <strong>Dockit ID</strong> /{" "}
+                  <strong>DOCKET I&apos;D</strong> column and customer{" "}
+                  <strong>Customer Number</strong> / <strong>Phone No.</strong>{" "}
+                  / <strong>Name</strong> columns to attach Docket IDs to
+                  confirmed or dispatched orders.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDocketUpload(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {docketUploadError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                {docketUploadError}
+              </div>
+            )}
+
+            <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30">
+              <Upload className="h-6 w-6 text-indigo-600" />
+              <span className="mt-2 text-xs font-semibold text-slate-700">
+                {uploadingDockets
+                  ? "Reading spreadsheet & matching orders..."
+                  : "Click to select .xlsx, .xls, or .csv file"}
+              </span>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                disabled={uploadingDockets || applyingDockets}
+                onChange={handleDocketFileChange}
+                className="hidden"
+              />
+            </label>
+
+            {docketResults && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-3 text-xs">
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-1 font-semibold text-emerald-800">
+                    Matched:{" "}
+                    {docketResults.filter((r) => r.status === "MATCHED").length}
+                  </span>
+                  <span className="rounded-full bg-amber-100 px-2.5 py-1 font-semibold text-amber-800">
+                    Needs Selection:{" "}
+                    {
+                      docketResults.filter((r) => r.status === "AMBIGUOUS")
+                        .length
+                    }
+                  </span>
+                  <span className="rounded-full bg-rose-100 px-2.5 py-1 font-semibold text-rose-800">
+                    Unmatched / Skipped:{" "}
+                    {
+                      docketResults.filter(
+                        (r) =>
+                          r.status === "UNMATCHED" ||
+                          r.status === "MISSING_DOCKET"
+                      ).length
+                    }
+                  </span>
+                </div>
+
+                <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase">
+                      <tr>
+                        <th className="px-3 py-2">Row</th>
+                        <th className="px-3 py-2">Customer</th>
+                        <th className="px-3 py-2">Dockit ID</th>
+                        <th className="px-3 py-2">Match Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {docketResults.map((row) => (
+                        <tr key={row.rowNumber}>
+                          <td className="px-3 py-2 text-slate-400">
+                            #{row.rowNumber}
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="font-semibold text-slate-800">
+                              {row.name || "—"}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {row.phone || "—"}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 font-mono font-semibold text-slate-800">
+                            {row.docketId || "—"}
+                          </td>
+                          <td className="px-3 py-2">
+                            {row.status === "MATCHED" && row.matchedOrder && (
+                              <span className="text-emerald-700">
+                                Matched: {row.matchedOrder.leadName} (
+                                {row.matchedOrder.status === "DISPATCHED"
+                                  ? "Dispatched"
+                                  : "Confirmed"}
+                                , ₹{row.matchedOrder.totalAmount})
+                              </span>
+                            )}
+                            {row.status === "AMBIGUOUS" && row.candidates && (
+                              <select
+                                value={
+                                  selectedAmbiguousOrders[row.rowNumber] ?? ""
+                                }
+                                onChange={(e) =>
+                                  setSelectedAmbiguousOrders((prev) => ({
+                                    ...prev,
+                                    [row.rowNumber]: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900 outline-none"
+                              >
+                                <option value="">
+                                  Select order ({row.candidates.length} matches)
+                                </option>
+                                {row.candidates.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.leadName} — {c.productName} (₹
+                                    {c.totalAmount})
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            {(row.status === "UNMATCHED" ||
+                              row.status === "MISSING_DOCKET") && (
+                              <span className="text-rose-600">{row.reason}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowDocketUpload(false)}
+                    className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={applyingDockets}
+                    onClick={handleApplyDockets}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {applyingDockets
+                      ? "Saving Docket IDs..."
+                      : "Save Docket IDs"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

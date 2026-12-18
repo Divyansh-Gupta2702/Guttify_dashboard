@@ -74,8 +74,8 @@ export async function POST(request: Request) {
       const leadRes = await tx.query(
         `INSERT INTO "Lead" (
            "id", "source", "name", "phone", "email", "campaignName", "formName",
-           "city", "notes", "rawEmailSnippet", "status", "receivedAt", "createdAt", "updatedAt"
-         ) VALUES ($1, 'SIMULATOR', $2, $3, $4, $5, $6, $7, $8, $9, 'NEW', NOW(), NOW(), NOW())
+           "city", "disease", "notes", "rawEmailSnippet", "status", "receivedAt", "createdAt", "updatedAt"
+         ) VALUES ($1, 'SIMULATOR', $2, $3, $4, $5, $6, $7, $8, $9, $10, 'NEW', NOW(), NOW(), NOW())
          RETURNING *`,
         [
           leadId,
@@ -85,6 +85,7 @@ export async function POST(request: Request) {
           extracted.campaignName,
           extracted.formName,
           extracted.city,
+          extracted.disease,
           extracted.notes,
           mail.body.slice(0, 1200),
         ]

@@ -46,6 +46,8 @@ async function fetchLeadWithDetails(
               'shippingCity', o."shippingCity",
               'shippingState', o."shippingState",
               'shippingPincode', o."shippingPincode",
+              'paymentMethod', o."paymentMethod",
+              'tokenAmount', o."tokenAmount",
               'status', o."status",
               'courierName', o."courierName",
               'trackingNumber', o."trackingNumber",
@@ -129,6 +131,8 @@ const patchLeadSchema = z.object({
       shippingCity: z.string().trim().max(120).optional(),
       shippingState: z.string().trim().max(120).optional(),
       shippingPincode: z.string().trim().max(12).optional(),
+      paymentMethod: z.enum(["COD", "PREPAID"]).optional(),
+      tokenAmount: z.number().min(0).max(10_000_000).optional(),
     })
     .refine(
       (val) => Boolean(val.items?.length || val.productName),
@@ -421,36 +425,41 @@ export async function PATCH(
 
         const orderAgentId = existing.assignedAgentId ?? auth.user.userId;
         const isReorder = targetOrder?.status === "CANCELLED";
+        const paymentMethod = order.paymentMethod === "PREPAID" ? "PREPAID" : "COD";
+        const tokenAmount = Number((order.tokenAmount ?? 0).toFixed(2));
+        if (tokenAmount > finalAmount) {
+          throw new Error("Token money cannot exceed the final order amount.");
+        }
         const savedOrderRes = newOrder || !targetOrder
           ? await tx.query<{ id: string }>(
               `INSERT INTO "Order" (
                  "id", "leadId", "agentId", "productName", "quantity", "totalAmount",
-                 "shippingAddress", "shippingArea", "shippingCity", "shippingState", "shippingPincode",
+                 "shippingAddress", "shippingArea", "shippingCity", "shippingState", "shippingPincode", "paymentMethod", "tokenAmount",
                  "status", "createdAt", "updatedAt"
-               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'PENDING_CONFIRMATION', NOW(), NOW())
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'PENDING_CONFIRMATION', NOW(), NOW())
                RETURNING "id"`,
               [
                 generateId(), id, orderAgentId, summaryProductName, totalQuantity,
                 finalAmount, order.shippingAddress.trim(), order.shippingArea?.trim() || null,
-                order.shippingCity?.trim() || null, order.shippingState?.trim() || null, validatedPincode,
+                order.shippingCity?.trim() || null, order.shippingState?.trim() || null, validatedPincode, paymentMethod, tokenAmount,
               ]
             )
           : await tx.query<{ id: string }>(
               `UPDATE "Order"
                SET "productName" = $1, "quantity" = $2, "totalAmount" = $3,
                    "shippingAddress" = $4, "shippingArea" = $5, "shippingCity" = $6,
-                   "shippingState" = $7, "shippingPincode" = $8,
-                   "status" = CASE WHEN $9::boolean THEN 'PENDING_CONFIRMATION' ELSE "status" END,
-                   "agentId" = CASE WHEN $9::boolean THEN $10 ELSE "agentId" END,
-                   "managerId" = CASE WHEN $9::boolean THEN NULL ELSE "managerId" END,
-                   "confirmedAt" = CASE WHEN $9::boolean THEN NULL ELSE "confirmedAt" END,
-                   "dispatchedAt" = CASE WHEN $9::boolean THEN NULL ELSE "dispatchedAt" END,
-                   "courierName" = CASE WHEN $9::boolean THEN NULL ELSE "courierName" END,
-                   "trackingNumber" = CASE WHEN $9::boolean THEN NULL ELSE "trackingNumber" END,
-                   "shipmentStatus" = CASE WHEN $9::boolean THEN NULL ELSE "shipmentStatus" END,
-                   "managerNotes" = CASE WHEN $9::boolean THEN NULL ELSE "managerNotes" END,
+                   "shippingState" = $7, "shippingPincode" = $8, "paymentMethod" = $9, "tokenAmount" = $10,
+                   "status" = CASE WHEN $11::boolean THEN 'PENDING_CONFIRMATION' ELSE "status" END,
+                   "agentId" = CASE WHEN $11::boolean THEN $12 ELSE "agentId" END,
+                   "managerId" = CASE WHEN $11::boolean THEN NULL ELSE "managerId" END,
+                   "confirmedAt" = CASE WHEN $11::boolean THEN NULL ELSE "confirmedAt" END,
+                   "dispatchedAt" = CASE WHEN $11::boolean THEN NULL ELSE "dispatchedAt" END,
+                   "courierName" = CASE WHEN $11::boolean THEN NULL ELSE "courierName" END,
+                   "trackingNumber" = CASE WHEN $11::boolean THEN NULL ELSE "trackingNumber" END,
+                   "shipmentStatus" = CASE WHEN $11::boolean THEN NULL ELSE "shipmentStatus" END,
+                   "managerNotes" = CASE WHEN $11::boolean THEN NULL ELSE "managerNotes" END,
                    "updatedAt" = NOW()
-               WHERE "id" = $11
+               WHERE "id" = $13
                RETURNING "id"`,
               [
                 summaryProductName,
@@ -461,6 +470,8 @@ export async function PATCH(
                 order.shippingCity?.trim() || null,
                 order.shippingState?.trim() || null,
                 validatedPincode,
+                paymentMethod,
+                tokenAmount,
                 isReorder,
                 orderAgentId,
                 targetOrder.id,

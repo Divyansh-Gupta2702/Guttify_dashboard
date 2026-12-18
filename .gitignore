@@ -7,3 +7,5 @@ prisma/dev.db-journal
 backup
 
 tsconfig.tsbuildinfo
+sample-dockets.xlsx
+*.xlsx

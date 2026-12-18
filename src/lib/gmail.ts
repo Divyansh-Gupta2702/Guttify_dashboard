@@ -524,9 +524,9 @@ async function syncGmailImapLeads(
               await tx.query(
                 `INSERT INTO "Lead" (
                    "id", "gmailMessageId", "source", "name", "phone", "email",
-                   "campaignName", "formName", "city", "notes", "rawEmailSnippet",
+                   "campaignName", "formName", "city", "disease", "notes", "rawEmailSnippet",
                    "status", "receivedAt", "createdAt", "updatedAt"
-                 ) VALUES ($1, $2, 'GMAIL_IMAP', $3, $4, $5, $6, $7, $8, $9, $10, 'NEW', $11, NOW(), NOW())`,
+                 ) VALUES ($1, $2, 'GMAIL_IMAP', $3, $4, $5, $6, $7, $8, $9, $10, $11, 'NEW', $12, NOW(), NOW())`,
                 [
                   leadId,
                   dedupId,
@@ -536,6 +536,7 @@ async function syncGmailImapLeads(
                   parsedLead.campaignName,
                   parsedLead.formName,
                   parsedLead.city,
+                  parsedLead.disease,
                   parsedLead.notes,
                   body.slice(0, 1200),
                   receivedAt,
@@ -730,9 +731,9 @@ export async function syncGmailLeads(
           await tx.query(
             `INSERT INTO "Lead" (
                "id", "gmailMessageId", "source", "name", "phone", "email",
-               "campaignName", "formName", "city", "notes", "rawEmailSnippet",
+               "campaignName", "formName", "city", "disease", "notes", "rawEmailSnippet",
                "status", "receivedAt", "createdAt", "updatedAt"
-             ) VALUES ($1, $2, 'GMAIL', $3, $4, $5, $6, $7, $8, $9, $10, 'NEW', $11, NOW(), NOW())`,
+             ) VALUES ($1, $2, 'GMAIL', $3, $4, $5, $6, $7, $8, $9, $10, $11, 'NEW', $12, NOW(), NOW())`,
             [
               leadId,
               ref.id,
@@ -742,6 +743,7 @@ export async function syncGmailLeads(
               parsed.campaignName,
               parsed.formName,
               parsed.city,
+              parsed.disease,
               parsed.notes,
               body.slice(0, 1200),
               receivedAt,

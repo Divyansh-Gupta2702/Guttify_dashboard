@@ -125,6 +125,28 @@ View this lead in Privyr to easily contact, manage, and follow up with them.
     });
   });
 
+  it("parses bilingual Hindi/English lead emails with city and problem/disease", () => {
+    const hindiMail = `
+      फ़ोन नंबर (Mobile Number): 7879455125
+      रोगी का नाम (Name): श्रवण कुमार सोनी
+      शहर (City): घंसौर सिवनी जिला मध्य प्रदेश
+      समस्या (Problem): पेट का हमेशा फुले रहना अत्यधिक डकारे आना घबराहट होना दिल की धड़कन बढ़ना ,शुगर,मित्तल बालव प्रोलेप्स,अल्सर की समस्या है
+    `;
+
+    const parsed = parseMetaLeadEmail(hindiMail);
+    expect(parsed).toEqual({
+      name: "श्रवण कुमार सोनी",
+      phone: "7879455125",
+      email: undefined,
+      campaignName: undefined,
+      formName: undefined,
+      city: "घंसौर सिवनी जिला मध्य प्रदेश",
+      disease:
+        "पेट का हमेशा फुले रहना अत्यधिक डकारे आना घबराहट होना दिल की धड़कन बढ़ना ,शुगर,मित्तल बालव प्रोलेप्स,अल्सर की समस्या है",
+      notes: undefined,
+    });
+  });
+
   it("returns null when neither name nor phone can be found", () => {
     expect(parseMetaLeadEmail("Weekly newsletter update without contact info")).toBeNull();
   });

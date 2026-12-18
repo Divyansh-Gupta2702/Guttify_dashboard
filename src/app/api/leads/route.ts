@@ -58,7 +58,7 @@ export async function GET(request: Request) {
     params.push(`%${search}%`);
     const p = `$${params.length}`;
     conditions.push(
-      `(l."name" ILIKE ${p} OR l."phone" ILIKE ${p} OR l."email" ILIKE ${p} OR l."campaignName" ILIKE ${p} OR l."city" ILIKE ${p})`
+      `(l."name" ILIKE ${p} OR l."phone" ILIKE ${p} OR l."email" ILIKE ${p} OR l."campaignName" ILIKE ${p} OR l."city" ILIKE ${p} OR l."disease" ILIKE ${p})`
     );
   }
 
@@ -145,6 +145,7 @@ const createLeadSchema = z.object({
   campaignName: z.string().trim().max(200).optional(),
   formName: z.string().trim().max(200).optional(),
   city: z.string().trim().max(120).optional(),
+  disease: z.string().trim().max(1000).optional(),
   notes: z.string().trim().max(1000).optional(),
 });
 
@@ -168,8 +169,8 @@ export async function POST(request: Request) {
     await tx.query(
       `INSERT INTO "Lead" (
          "id", "source", "name", "phone", "email", "campaignName",
-         "formName", "city", "notes", "status", "receivedAt", "createdAt", "updatedAt"
-       ) VALUES ($1, 'MANUAL', $2, $3, $4, $5, $6, $7, $8, 'NEW', NOW(), NOW(), NOW())`,
+         "formName", "city", "disease", "notes", "status", "receivedAt", "createdAt", "updatedAt"
+       ) VALUES ($1, 'MANUAL', $2, $3, $4, $5, $6, $7, $8, $9, 'NEW', NOW(), NOW(), NOW())`,
       [
         leadId,
         parsed.data.name.trim(),
@@ -178,6 +179,7 @@ export async function POST(request: Request) {
         parsed.data.campaignName?.trim() || null,
         parsed.data.formName?.trim() || null,
         parsed.data.city?.trim() || null,
+        parsed.data.disease?.trim() || null,
         parsed.data.notes?.trim() || null,
       ]
     );
