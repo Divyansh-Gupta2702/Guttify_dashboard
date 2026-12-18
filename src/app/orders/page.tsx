@@ -730,7 +730,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
             key={order.id}
             className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:flex-row lg:items-center"
           >
-            <div className="space-y-2">
+            <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-base font-bold text-slate-900">
                   {order.lead.name}
@@ -831,7 +831,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
               {user.role === "AGENT" &&
                 order.status !== "DISPATCHED" &&
                 order.status !== "CANCELLED" && (
