@@ -6,6 +6,7 @@ export interface ParsedDocketRow {
   normalizedPhone: string;
   alternatePhone?: string;
   normalizedAlternatePhone?: string;
+  courier?: string;
   orderId?: string;
 }
 
@@ -31,6 +32,7 @@ export interface DocketMatchResult {
   docketId: string;
   name: string;
   phone: string;
+  courier?: string;
   status: DocketMatchStatus;
   reason?: string;
   matchedOrder?: ConfirmedOrderCandidate;
@@ -44,6 +46,19 @@ function normalizeHeader(header: string): string {
     .replace(/['’]+/g, "")
     .replace(/[._\-/]+/g, " ")
     .replace(/\s+/g, " ");
+}
+
+const CANONICAL_COURIERS: Record<string, string> = {
+  shiprocket: "Shiprocket",
+  dtdc: "DTDC",
+  speedpost: "Speedpost",
+  delhivery: "Delhivery",
+};
+
+export function normalizeCourierPartner(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, "");
+  return CANONICAL_COURIERS[cleaned] ?? null;
 }
 
 function normalizeName(name: string): string {
@@ -178,6 +193,11 @@ export function extractDocketRows(
   );
 
   const orderIdKey = findColumnKey(headers, ["order id", "orderid"]);
+  const courierKey = findColumnKey(
+    headers,
+    ["courier", "courier partner", "courier name"],
+    ["courier"]
+  );
 
   if (!docketKey) {
     return { rows: [], docketColumnFound: false };
@@ -212,6 +232,11 @@ export function extractDocketRows(
       rawOrderId === null || rawOrderId === undefined
         ? undefined
         : String(rawOrderId).trim() || undefined;
+    const rawCourier = courierKey ? rec[courierKey] : "";
+    const courier =
+      rawCourier === null || rawCourier === undefined
+        ? undefined
+        : String(rawCourier).trim() || undefined;
 
     if (!docketId && !phone && !alternatePhone && !name && !orderId) return;
 
@@ -223,6 +248,7 @@ export function extractDocketRows(
       normalizedPhone: normalizePhoneLast10(rawPhone),
       alternatePhone: alternatePhone || undefined,
       normalizedAlternatePhone: normalizePhoneLast10(rawAltPhone) || undefined,
+      courier,
       orderId,
     });
   });
@@ -264,6 +290,7 @@ export function matchDocketRows(
         docketId: "",
         name: row.name,
         phone: row.phone,
+        courier: row.courier,
         status: "MISSING_DOCKET",
         reason: "Empty Dockit ID in row.",
       };
@@ -275,6 +302,7 @@ export function matchDocketRows(
         docketId: row.docketId,
         name: row.name,
         phone: row.phone,
+        courier: row.courier,
         status: "MATCHED",
         matchedOrder: byId.get(row.orderId),
       };
@@ -316,6 +344,7 @@ export function matchDocketRows(
         docketId: row.docketId,
         name: row.name,
         phone: row.phone,
+        courier: row.courier,
         status: "MATCHED",
         matchedOrder: matches[0],
       };
@@ -327,6 +356,7 @@ export function matchDocketRows(
         docketId: row.docketId,
         name: row.name,
         phone: row.phone,
+        courier: row.courier,
         status: "AMBIGUOUS",
         reason: `Multiple confirmed orders (${matches.length}) match this customer.`,
         candidates: matches,
@@ -338,6 +368,7 @@ export function matchDocketRows(
       docketId: row.docketId,
       name: row.name,
       phone: row.phone,
+      courier: row.courier,
       status: "UNMATCHED",
       reason: "No matching confirmed order found.",
     };

@@ -262,6 +262,8 @@ function OrdersContent({ user }: { user: ClientUser }) {
   const [docketUploadError, setDocketUploadError] = useState<string | null>(null);
   const [uploadingDockets, setUploadingDockets] = useState(false);
   const [applyingDockets, setApplyingDockets] = useState(false);
+  const [uploadDefaultCourier, setUploadDefaultCourier] =
+    useState<CourierPartner>(COURIER_PARTNERS[0]);
 
   async function handleDocketFileChange(
     e: React.ChangeEvent<HTMLInputElement>
@@ -297,14 +299,26 @@ function OrdersContent({ user }: { user: ClientUser }) {
 
   async function handleApplyDockets() {
     if (!docketResults) return;
-    const updates: Array<{ orderId: string; docketId: string }> = [];
+    const updates: Array<{
+      orderId: string;
+      docketId: string;
+      courierName?: string;
+    }> = [];
     for (const row of docketResults) {
       if (row.status === "MATCHED" && row.matchedOrder) {
-        updates.push({ orderId: row.matchedOrder.id, docketId: row.docketId });
+        updates.push({
+          orderId: row.matchedOrder.id,
+          docketId: row.docketId,
+          courierName: row.courier,
+        });
       } else if (row.status === "AMBIGUOUS") {
         const pickedId = selectedAmbiguousOrders[row.rowNumber];
         if (pickedId) {
-          updates.push({ orderId: pickedId, docketId: row.docketId });
+          updates.push({
+            orderId: pickedId,
+            docketId: row.docketId,
+            courierName: row.courier,
+          });
         }
       }
     }
@@ -320,7 +334,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
       const res = await fetch("/api/orders/upload-dockets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ updates }),
+        body: JSON.stringify({
+          defaultCourier: uploadDefaultCourier,
+          updates,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -330,7 +347,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
         setDocketResults(null);
         setSelectedAmbiguousOrders({});
         setToast(
-          `Saved Docket IDs for ${data.updatedCount ?? updates.length} order(s).`
+          `Saved Docket IDs & marked ${data.updatedCount ?? updates.length} order(s) Dispatched (In Transit).`
         );
         await loadOrders();
       }
@@ -1289,8 +1306,8 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   Upload a spreadsheet with a <strong>Dockit ID</strong> /{" "}
                   <strong>DOCKET I&apos;D</strong> column and customer{" "}
                   <strong>Customer Number</strong> / <strong>Phone No.</strong>{" "}
-                  / <strong>Name</strong> columns to attach Docket IDs to
-                  confirmed or dispatched orders.
+                  / <strong>Name</strong> columns to attach Docket IDs and
+                  mark matched orders as <strong>Dispatched (In Transit)</strong>.
                 </p>
               </div>
               <button
@@ -1323,6 +1340,16 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 className="hidden"
               />
             </label>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Default Courier Partner (used if row has no Courier column)
+              </label>
+              <CourierPartnerSelect
+                value={uploadDefaultCourier}
+                onChange={setUploadDefaultCourier}
+              />
+            </div>
 
             {docketResults && (
               <div className="space-y-3">
@@ -1438,8 +1465,8 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   >
                     <Check className="h-3.5 w-3.5" />
                     {applyingDockets
-                      ? "Saving Docket IDs..."
-                      : "Save Docket IDs"}
+                      ? "Dispatching Orders..."
+                      : "Save Docket IDs & Dispatch"}
                   </button>
                 </div>
               </div>

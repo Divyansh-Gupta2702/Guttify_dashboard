@@ -131,6 +131,7 @@ describe("docket-upload helpers", () => {
     const results = matchDocketRows(rows, candidates);
     expect(results[0].status).toBe("MATCHED");
     expect(results[0].docketId).toBe("UDR998877");
+    expect(results[0].courier).toBe("Delhivery");
     expect(results[0].matchedOrder?.id).toBe("ord-10");
     expect(results[1].status).toBe("MATCHED");
     expect(results[1].docketId).toBe("UDR998878");

@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
+import { handleOrderDispatched } from "@/lib/distribution";
 import {
   extractDocketRows,
   matchDocketRows,
+  normalizeCourierPartner,
   type ConfirmedOrderCandidate,
 } from "@/lib/docket-upload";
 import { query, withTransaction } from "@/lib/db";
@@ -12,11 +14,13 @@ import { emitRealtimeEvent } from "@/lib/events";
 import { parseJsonBody } from "@/lib/http";
 
 const applySchema = z.object({
+  defaultCourier: z.string().trim().max(120).optional(),
   updates: z
     .array(
       z.object({
         orderId: z.string().trim().min(1).max(100),
         docketId: z.string().trim().min(1).max(120),
+        courierName: z.string().trim().max(120).optional(),
       })
     )
     .min(1)
@@ -106,7 +110,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ results });
   }
 
-  // Mode 2: Apply confirmed Docket IDs to CONFIRMED or DISPATCHED orders
+  // Mode 2: Apply Docket IDs and automatically dispatch as IN_TRANSIT
   const body = await parseJsonBody(request);
   if (body.errorResponse) return body.errorResponse;
 
@@ -118,22 +122,72 @@ export async function POST(request: Request) {
     );
   }
 
+  const defaultCourier =
+    normalizeCourierPartner(parsed.data.defaultCourier) ?? "Shiprocket";
   const now = new Date();
-  const updatedCount = await withTransaction(async (tx) => {
-    let count = 0;
-    for (const item of parsed.data.updates) {
-      const res = await tx.query(
-        `UPDATE "Order"
-         SET "trackingNumber" = $1,
-             "updatedAt" = $2
-         WHERE "id" = $3 AND "status" IN ('CONFIRMED', 'DISPATCHED')`,
-        [item.docketId.trim(), now, item.orderId]
-      );
-      count += res.rowCount ?? 0;
-    }
-    return count;
-  });
 
-  emitRealtimeEvent("orders", "dockets_uploaded");
-  return NextResponse.json({ updatedCount });
+  const { updatedCount, newlyDispatchedCount, assignedUnassignedCount } =
+    await withTransaction(async (tx) => {
+      let count = 0;
+      let dispatchedTransitions = 0;
+
+      for (const item of parsed.data.updates) {
+        const rowCourier = normalizeCourierPartner(item.courierName);
+        const res = await tx.query<{ wasConfirmed: boolean }>(
+          `WITH prev AS (
+             SELECT "id", "status", "courierName"
+             FROM "Order"
+             WHERE "id" = $1 AND "status" IN ('CONFIRMED', 'DISPATCHED')
+           )
+           UPDATE "Order" o
+           SET "status" = 'DISPATCHED',
+               "shipmentStatus" = 'IN_TRANSIT',
+               "trackingNumber" = $2,
+               "courierName" = COALESCE($3, prev."courierName", $4),
+               "managerId" = COALESCE(o."managerId", $5),
+               "confirmedAt" = COALESCE(o."confirmedAt", $6),
+               "dispatchedAt" = COALESCE(o."dispatchedAt", $6),
+               "updatedAt" = $6
+           FROM prev
+           WHERE o."id" = prev."id"
+           RETURNING (prev."status" = 'CONFIRMED') AS "wasConfirmed"`,
+          [
+            item.orderId,
+            item.docketId.trim(),
+            rowCourier,
+            defaultCourier,
+            auth.user.userId,
+            now,
+          ]
+        );
+        if ((res.rowCount ?? 0) > 0) {
+          count += res.rowCount ?? 0;
+          if (res.rows[0]?.wasConfirmed) {
+            dispatchedTransitions += 1;
+          }
+        }
+      }
+
+      let assignedCount = 0;
+      if (dispatchedTransitions > 0) {
+        const dist = await handleOrderDispatched(tx);
+        assignedCount = dist.assignedCount;
+      }
+
+      return {
+        updatedCount: count,
+        newlyDispatchedCount: dispatchedTransitions,
+        assignedUnassignedCount: assignedCount,
+      };
+    });
+
+  emitRealtimeEvent("orders", "dispatched");
+  if (assignedUnassignedCount > 0) {
+    emitRealtimeEvent("leads", "distributed");
+  }
+  return NextResponse.json({
+    updatedCount,
+    newlyDispatchedCount,
+    assignedUnassignedCount,
+  });
 }
