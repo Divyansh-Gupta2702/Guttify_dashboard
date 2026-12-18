@@ -161,8 +161,13 @@ export async function getDashboardAnalytics(
     59,
     999
   );
+  const startOfSevenDays = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - 6
+  );
 
-  const [leadsRes, ordersRes, todayDispatchedRes, weekDispatchedRes, monthDispatchedRes, agentsRes, syncLogsRes] =
+  const [leadsRes, ordersRes, todayDispatchedRes, weekDispatchedRes, monthDispatchedRes, agentsRes, syncLogsRes, trendLeadsRes, trendOrdersRes] =
     await Promise.all([
       query<{
         id: string;
@@ -269,6 +274,32 @@ export async function getDashboardAnalytics(
          ORDER BY "createdAt" DESC
          LIMIT 6`
       ),
+      // Always compute the 7-day trend independently of the selected dashboard time period
+      query<{
+        status: string;
+        assignedAgentId: string | null;
+        receivedAt: Date;
+      }>(
+        `SELECT "status", "assignedAgentId", "receivedAt"
+         FROM "Lead"
+         WHERE "receivedAt" >= $1 AND "receivedAt" <= $2`,
+        [startOfSevenDays, endOfToday]
+      ),
+      query<{
+        status: string;
+        shipmentStatus: string | null;
+        dispatchedAt: Date | null;
+        createdAt: Date;
+      }>(
+        `SELECT "status", "shipmentStatus", "dispatchedAt", "createdAt"
+         FROM "Order"
+         WHERE "status" = 'DISPATCHED'
+           AND (
+             ("dispatchedAt" >= $1 AND "dispatchedAt" <= $2)
+             OR ("dispatchedAt" IS NULL AND "createdAt" >= $1 AND "createdAt" <= $2)
+           )`,
+        [startOfSevenDays, endOfToday]
+      ),
     ]);
 
   const leads = leadsRes.rows.map((l) => ({
@@ -302,8 +333,7 @@ export async function getDashboardAnalytics(
     }
   >();
 
-  // Daily trend (last 7 local days up to `to` or today)
-  const anchor = filter.to ? new Date(filter.to) : new Date();
+  // Daily trend (always last 7 local days up to today, independent of time-period filter)
   const dailyTrendMap = new Map<
     string,
     {
@@ -316,7 +346,7 @@ export async function getDashboardAnalytics(
     }
   >();
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(anchor);
+    const d = new Date(now);
     d.setDate(d.getDate() - i);
     const key = toLocalDateKey(d);
     dailyTrendMap.set(key, {
@@ -327,6 +357,32 @@ export async function getDashboardAnalytics(
       ordersDelivered: 0,
       ordersRto: 0,
     });
+  }
+
+  for (const lead of trendLeadsRes?.rows ?? []) {
+    const isWrong = lead.status === "WRONG_NUMBER";
+    const dayKey = toLocalDateKey(lead.receivedAt);
+    const bucket = dailyTrendMap.get(dayKey);
+    if (bucket) {
+      bucket.leadsCame += 1;
+      if (lead.assignedAgentId && !isWrong) {
+        bucket.leadsDistributed += 1;
+      }
+    }
+  }
+
+  for (const order of trendOrdersRes?.rows ?? []) {
+    const dt = order.dispatchedAt ?? order.createdAt;
+    const dayKey = toLocalDateKey(dt);
+    const bucket = dailyTrendMap.get(dayKey);
+    if (!bucket) continue;
+    bucket.ordersDispatched += 1;
+    const shipStatus = order.shipmentStatus ?? "IN_TRANSIT";
+    if (shipStatus === "DELIVERED") {
+      bucket.ordersDelivered += 1;
+    } else if (shipStatus === "RTO") {
+      bucket.ordersRto += 1;
+    }
   }
 
   for (const lead of leads) {
@@ -359,15 +415,6 @@ export async function getDashboardAnalytics(
       }
     } else {
       unassignedLeads += 1;
-    }
-
-    const dayKey = toLocalDateKey(lead.receivedAt);
-    const bucket = dailyTrendMap.get(dayKey);
-    if (bucket) {
-      bucket.leadsCame += 1;
-      if (lead.assignedAgentId && !isWrong) {
-        bucket.leadsDistributed += 1;
-      }
     }
   }
 
@@ -424,25 +471,17 @@ export async function getDashboardAnalytics(
       agStats.dispatched += 1;
       agStats.revenue += order.totalAmount;
 
-      const dt = order.dispatchedAt ?? order.createdAt;
-      const dayKey = toLocalDateKey(dt);
-      const bucket = dailyTrendMap.get(dayKey);
-      if (bucket) {
-        bucket.ordersDispatched += 1;
-      }
-
       const shipStatus = order.shipmentStatus ?? "IN_TRANSIT";
       if (shipStatus === "DELIVERED") {
         shipmentsDelivered += 1;
         deliveredRevenue += order.totalAmount;
         agStats.delivered += 1;
-        if (bucket) bucket.ordersDelivered += 1;
       } else if (shipStatus === "RTO") {
         shipmentsRto += 1;
         rtoRevenue += order.totalAmount;
         agStats.rto += 1;
-        if (bucket) bucket.ordersRto += 1;
       } else {
+        const dt = order.dispatchedAt ?? order.createdAt;
         shipmentsInTransit += 1;
         inTransitRevenue += order.totalAmount;
         if (dt.getTime() < fiveDaysAgoMs) {

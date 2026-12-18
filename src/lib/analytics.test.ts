@@ -95,7 +95,17 @@ describe("getDashboardAnalytics", () => {
           },
         ],
       })
-      .mockResolvedValueOnce({ rows: [] });
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          { status: "ORDER_SUBMITTED", assignedAgentId: "ag1", receivedAt: new Date() },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [
+          { status: "DISPATCHED", shipmentStatus: "IN_TRANSIT", dispatchedAt: new Date(), createdAt: new Date() },
+        ],
+      });
 
     const result = await getDashboardAnalytics();
 
