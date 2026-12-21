@@ -1358,16 +1358,6 @@ function OrdersContent({ user }: { user: ClientUser }) {
                         .length
                     }
                   </span>
-                  <span className="rounded-full bg-rose-100 px-2.5 py-1 font-semibold text-rose-800">
-                    Unmatched / Skipped:{" "}
-                    {
-                      docketResults.filter(
-                        (r) =>
-                          r.status === "UNMATCHED" ||
-                          r.status === "MISSING_DOCKET"
-                      ).length
-                    }
-                  </span>
                 </div>
 
                 <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
@@ -1381,63 +1371,80 @@ function OrdersContent({ user }: { user: ClientUser }) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {docketResults.map((row) => (
-                        <tr key={row.rowNumber}>
-                          <td className="px-3 py-2 text-slate-400">
-                            #{row.rowNumber}
-                          </td>
-                          <td className="px-3 py-2">
-                            <div className="font-semibold text-slate-800">
-                              {row.name || "—"}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {row.phone || "—"}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2 font-mono font-semibold text-slate-800">
-                            {row.docketId || "—"}
-                          </td>
-                          <td className="px-3 py-2">
-                            {row.status === "MATCHED" && row.matchedOrder && (
-                              <span className="text-emerald-700">
-                                Matched: {row.matchedOrder.leadName} (
-                                {row.matchedOrder.status === "DISPATCHED"
-                                  ? "Dispatched"
-                                  : "Confirmed"}
-                                , ₹{row.matchedOrder.totalAmount})
-                              </span>
-                            )}
-                            {row.status === "AMBIGUOUS" && row.candidates && (
-                              <select
-                                value={
-                                  selectedAmbiguousOrders[row.rowNumber] ?? ""
-                                }
-                                onChange={(e) =>
-                                  setSelectedAmbiguousOrders((prev) => ({
-                                    ...prev,
-                                    [row.rowNumber]: e.target.value,
-                                  }))
-                                }
-                                className="w-full rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900 outline-none"
+                      {(() => {
+                        const actionableRows = docketResults.filter(
+                          (row) =>
+                            row.status === "MATCHED" ||
+                            row.status === "AMBIGUOUS"
+                        );
+                        if (actionableRows.length === 0) {
+                          return (
+                            <tr>
+                              <td
+                                colSpan={4}
+                                className="px-3 py-6 text-center text-slate-500"
                               >
-                                <option value="">
-                                  Select order ({row.candidates.length} matches)
-                                </option>
-                                {row.candidates.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.leadName} — {c.productName} (₹
-                                    {c.totalAmount})
+                                No matched orders or orders needing selection
+                                found.
+                              </td>
+                            </tr>
+                          );
+                        }
+                        return actionableRows.map((row) => (
+                          <tr key={row.rowNumber}>
+                            <td className="px-3 py-2 text-slate-400">
+                              #{row.rowNumber}
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="font-semibold text-slate-800">
+                                {row.name || "—"}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {row.phone || "—"}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 font-mono font-semibold text-slate-800">
+                              {row.docketId || "—"}
+                            </td>
+                            <td className="px-3 py-2">
+                              {row.status === "MATCHED" && row.matchedOrder && (
+                                <span className="text-emerald-700">
+                                  Matched: {row.matchedOrder.leadName} (
+                                  {row.matchedOrder.status === "DISPATCHED"
+                                    ? "Dispatched"
+                                    : "Confirmed"}
+                                  , ₹{row.matchedOrder.totalAmount})
+                                </span>
+                              )}
+                              {row.status === "AMBIGUOUS" && row.candidates && (
+                                <select
+                                  value={
+                                    selectedAmbiguousOrders[row.rowNumber] ?? ""
+                                  }
+                                  onChange={(e) =>
+                                    setSelectedAmbiguousOrders((prev) => ({
+                                      ...prev,
+                                      [row.rowNumber]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900 outline-none"
+                                >
+                                  <option value="">
+                                    Select order ({row.candidates.length}{" "}
+                                    matches)
                                   </option>
-                                ))}
-                              </select>
-                            )}
-                            {(row.status === "UNMATCHED" ||
-                              row.status === "MISSING_DOCKET") && (
-                              <span className="text-rose-600">{row.reason}</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                                  {row.candidates.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.leadName} — {c.productName} (₹
+                                      {c.totalAmount})
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </td>
+                          </tr>
+                        ));
+                      })()}
                     </tbody>
                   </table>
                 </div>

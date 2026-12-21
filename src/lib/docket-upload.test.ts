@@ -137,31 +137,4 @@ describe("docket-upload helpers", () => {
     expect(results[1].docketId).toBe("UDR998878");
     expect(results[1].matchedOrder?.id).toBe("ord-11");
   });
-
-  it("falls back to name match when lead phone in DB is N/A", () => {
-    const candidates: ConfirmedOrderCandidate[] = [
-      {
-        id: "ord-na",
-        leadName: "Kavya Menon",
-        leadPhone: "N/A",
-        productName: "Acidity Care Syrup",
-        totalAmount: 5791,
-        status: "CONFIRMED",
-        createdAt: "2026-12-18T12:00:00Z",
-      },
-    ];
-
-    const { rows } = extractDocketRows([
-      {
-        NAME: "Kavya Menon",
-        "CUSTOMER NUMBER": "+919999900012",
-        "DOCKET I'D": "UDR20260009",
-        COURIER: "DTDC",
-      },
-    ]);
-
-    const results = matchDocketRows(rows, candidates);
-    expect(results[0].status).toBe("MATCHED");
-    expect(results[0].matchedOrder?.id).toBe("ord-na");
-  });
 });

@@ -333,15 +333,9 @@ export function matchDocketRows(
       }
     }
 
-    // Fallback to exact name match if phone didn't match (e.g. lead in DB has phone "N/A")
-    if (matches.length === 0 && row.name) {
-      const nameMatches = byName.get(normalizeName(row.name)) ?? [];
-      if (!row.normalizedPhone) {
-        matches = nameMatches;
-      } else {
-        // When Excel has a phone, only fall back by name to leads whose DB phone is missing/"N/A"
-        matches = nameMatches.filter((m) => !normalizePhoneLast10(m.leadPhone));
-      }
+    // Fallback to exact name match only if no phone was provided or matched
+    if (matches.length === 0 && !row.normalizedPhone && row.name) {
+      matches = byName.get(normalizeName(row.name)) ?? [];
     }
 
     if (matches.length === 1) {
