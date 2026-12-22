@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Check,
+  FileSpreadsheet,
   MapPin,
   PackageCheck,
   Pencil,
@@ -16,6 +17,10 @@ import {
   XCircle,
 } from "lucide-react";
 import type { DocketMatchResult } from "@/lib/docket-upload";
+import {
+  buildOrderSlipsPrintHtml,
+  type OrderExportSheetType,
+} from "@/lib/order-export";
 import { AppShell, ClientUser } from "@/components/AppShell";
 import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import {
@@ -76,118 +81,7 @@ interface OpenLeadOption {
   order: { id: string } | null;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function formatOrderPrintDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return "";
-  const day = d.toLocaleDateString("en-GB", { day: "2-digit" });
-  const month = d.toLocaleDateString("en-GB", { month: "short" });
-  const year = d.toLocaleDateString("en-GB", { year: "numeric" });
-  return `${day} ${month}, ${year}`;
-}
-
-function printConfirmedOrderSlip(order: OrderRecord) {
-  const orderDate = formatOrderPrintDate(order.confirmedAt || order.createdAt);
-  const district = order.shippingCity || order.lead.city || "";
-  const state = order.shippingState || "";
-  const pincode = order.shippingPincode || "";
-  const area = order.shippingArea || "";
-  const address = order.shippingAddress || "";
-  const token = Math.max(0, Number(order.tokenAmount) || 0);
-  const codDue = Math.max(0, Math.round(order.totalAmount - token));
-  const amount = Number.isInteger(order.totalAmount)
-    ? String(order.totalAmount)
-    : String(Math.round(order.totalAmount));
-  const paymentMode =
-    order.paymentMethod === "PREPAID" ? "PREPAID" : "COD";
-  const paymentLine =
-    paymentMode === "COD" && token > 0
-      ? `Payment Mode - COD - ${codDue}/- (Token Paid: ₹${Math.round(token)}/-)`
-      : `Payment Mode - ${paymentMode} - ${amount}/-`;
-  const medicineNames =
-    order.items && order.items.length > 0
-      ? order.items
-          .map((item) =>
-            item.quantity > 1
-              ? `${item.productName} (×${item.quantity})`
-              : item.productName
-          )
-          .join(", ")
-      : order.productName;
-
-  const html = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>Order Slip - ${escapeHtml(order.lead.name)}</title>
-  <style>
-    @page { margin: 14mm; }
-    body {
-      font-family: Arial, Helvetica, sans-serif;
-      font-size: 14px;
-      line-height: 1.55;
-      color: #111827;
-      margin: 0;
-      padding: 16px;
-    }
-    .slip {
-      max-width: 560px;
-      border: 1px solid #d1d5db;
-      padding: 20px 24px;
-    }
-    .section {
-      margin-bottom: 16px;
-    }
-    .line {
-      margin: 2px 0;
-      white-space: pre-wrap;
-    }
-    .bold {
-      font-weight: 700;
-    }
-  </style>
-</head>
-<body>
-  <div class="slip">
-    <div class="section">
-      <div class="line"><span class="bold">Order Date :-</span> ${escapeHtml(orderDate)}</div>
-      <div class="line"><span class="bold">Products :-</span> ${escapeHtml(medicineNames)}</div>
-    </div>
-
-    <div class="section">
-      <div class="line"><span class="bold">Name :-</span> ${escapeHtml(order.lead.name)}</div>
-      <div class="line"><span class="bold">Contact :-</span> ${escapeHtml(order.lead.phone)}</div>
-      <div class="line"><span class="bold">Address :-</span> ${escapeHtml(address)}</div>
-      ${area ? `<div class="line"><span class="bold">Post Office / Area :-</span> ${escapeHtml(area)}</div>` : ""}
-      ${district ? `<div class="line"><span class="bold">District :-</span> ${escapeHtml(district)}</div>` : ""}
-      ${state ? `<div class="line"><span class="bold">State :-</span> ${escapeHtml(state)}</div>` : ""}
-      ${pincode ? `<div class="line"><span class="bold">Pin Code :-</span> ${escapeHtml(pincode)}</div>` : ""}
-    </div>
-
-    <div class="section bold">
-      ${escapeHtml(paymentLine)}
-    </div>
-
-    <div class="section">
-      <div class="line bold">FROM,</div>
-      <div class="line bold">Pickup and Return Address:</div>
-      <div class="line">Ideawise Technologies Pvt. Ltd.,</div>
-      <div class="line">Gurgaon sector 49 ,</div>
-      <div class="line">Pin Code 122018</div>
-      <div class="line">Mobile No.: 8929520660</div>
-    </div>
-  </div>
-</body>
-</html>`;
-
+function printHtmlDocument(html: string) {
   const iframe = document.createElement("iframe");
   iframe.style.position = "fixed";
   iframe.style.right = "0";
@@ -214,6 +108,18 @@ function printConfirmedOrderSlip(order: OrderRecord) {
       iframe.parentNode.removeChild(iframe);
     }
   }, 1500);
+}
+
+function printConfirmedOrderSlip(order: OrderRecord) {
+  const html = buildOrderSlipsPrintHtml([order], {
+    perPage: 1,
+    title: `Order Slip - ${order.lead.name}`,
+  });
+  printHtmlDocument(html);
+}
+
+function getTodayLocalDateInput(): string {
+  return new Date().toLocaleDateString("en-CA");
 }
 
 function OrdersContent({ user }: { user: ClientUser }) {
@@ -374,6 +280,96 @@ function OrdersContent({ user }: { user: ClientUser }) {
   const [managerNotes, setManagerNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [shipmentFilter, setShipmentFilter] = useState<string>("ALL");
+  const [eodDate, setEodDate] = useState<string>(getTodayLocalDateInput);
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [bulkPrinting, setBulkPrinting] = useState(false);
+
+  async function handleDownloadExcel() {
+    const section: OrderExportSheetType =
+      user.role === "CONFIRMATION_EXECUTIVE"
+        ? "confirmation"
+        : user.role === "DISPATCH_EXECUTIVE"
+          ? "dispatch"
+          : user.role === "LOGISTICS_EXECUTIVE"
+            ? "logistics"
+            : "master";
+
+    setDownloadingExcel(true);
+    setToast(null);
+    try {
+      const tz =
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+      const params = new URLSearchParams();
+      params.set("section", section);
+      params.set("tz", tz);
+      if (statusFilter !== "ALL") {
+        params.set("status", statusFilter);
+      }
+      if (shipmentFilter !== "ALL") {
+        params.set("shipmentStatus", shipmentFilter);
+      }
+
+      const res = await fetch(`/api/orders/export?${params.toString()}`);
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setToast(json.error || "Failed to download Excel file.");
+        return;
+      }
+
+      const blob = await res.blob();
+      const disposition = res.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="([^"]+)"/);
+      const filename = match?.[1] || `${section}-orders.xlsx`;
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setToast("Network error while downloading Excel file.");
+    } finally {
+      setDownloadingExcel(false);
+    }
+  }
+
+  async function handleBulkPrintEod() {
+    setBulkPrinting(true);
+    setToast(null);
+    try {
+      const tz =
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+      const params = new URLSearchParams();
+      if (eodDate) params.set("date", eodDate);
+      params.set("tz", tz);
+
+      const res = await fetch(`/api/orders/bulk-print?${params.toString()}`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setToast(json.error || "Failed to load orders for bulk print.");
+        return;
+      }
+      const slips = (json.orders ?? []) as OrderRecord[];
+      if (slips.length === 0) {
+        setToast(
+          `No confirmed or dispatched orders found for ${json.date || eodDate}.`
+        );
+        return;
+      }
+      const html = buildOrderSlipsPrintHtml(slips, {
+        perPage: 2,
+        title: `Bulk Order Slips - ${json.date || eodDate}`,
+      });
+      printHtmlDocument(html);
+    } catch {
+      setToast("Network error while preparing bulk print.");
+    } finally {
+      setBulkPrinting(false);
+    }
+  }
 
   const loadOrders = useCallback(
     async (silent = false) => {
@@ -609,6 +605,46 @@ function OrdersContent({ user }: { user: ClientUser }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start">
+          {user.role !== "AGENT" && (
+            <>
+              <button
+                type="button"
+                disabled={downloadingExcel}
+                onClick={handleDownloadExcel}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-50"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                {downloadingExcel
+                  ? "Exporting..."
+                  : user.role === "CONFIRMATION_EXECUTIVE"
+                    ? "Download Confirmation Excel"
+                    : user.role === "DISPATCH_EXECUTIVE"
+                      ? "Download Dispatch Excel"
+                      : user.role === "LOGISTICS_EXECUTIVE"
+                        ? "Download Logistics Excel"
+                        : "Download Master Excel"}
+              </button>
+
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 shadow-xs">
+                <input
+                  type="date"
+                  value={eodDate}
+                  onChange={(e) => setEodDate(e.target.value)}
+                  aria-label="Bulk print date"
+                  className="text-xs font-medium text-slate-700 outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={bulkPrinting}
+                  onClick={handleBulkPrintEod}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  {bulkPrinting ? "Preparing..." : "Bulk Print (2/page)"}
+                </button>
+              </div>
+            </>
+          )}
           {(user.role === "ADMIN" || user.role === "DISPATCH_EXECUTIVE") && (
             <button
               type="button"
