@@ -90,6 +90,7 @@ describe("order-export", () => {
       "DATE",
       "NAME",
       "CUSTOMER NUMBER",
+      "Order",
       "ALTERNATE NUMBER",
       "DELIVERY TEAM NUMBER",
       "ADDRESS",
@@ -102,13 +103,13 @@ describe("order-export", () => {
       "BOX WEIGHT",
       "DOCKET ID",
       "COURIER",
-      "Order",
     ]);
 
     expect(CONFIRMATION_EXCEL_COLUMNS).toEqual([
       "DATE",
       "NAME",
       "CUSTOMER NUMBER",
+      "Order",
       "ADDRESS",
       "DISTRICT",
       "STATE",
@@ -116,13 +117,13 @@ describe("order-export", () => {
       "PAYMENT MODE",
       "PREPAID AMOUNT",
       "COD AMOUNT",
-      "Order",
     ]);
 
     expect(LOGISTICS_EXCEL_COLUMNS).toEqual([
       "DATE",
       "NAME",
       "CUSTOMER NUMBER",
+      "Order",
       "ADDRESS",
       "DISTRICT",
       "STATE",
@@ -131,13 +132,13 @@ describe("order-export", () => {
       "PREPAID AMOUNT",
       "COD AMOUNT",
       "ORDER STATUS",
-      "Order",
     ]);
 
     expect(MASTER_EXCEL_COLUMNS).toEqual([
       "DATE",
       "NAME",
       "CUSTOMER NUMBER",
+      "Order",
       "ALTERNATE NUMBER",
       "DELIVERY TEAM NUMBER",
       "ADDRESS",
@@ -151,7 +152,6 @@ describe("order-export", () => {
       "DOCKET ID",
       "COURIER",
       "ORDER STATUS",
-      "Order",
     ]);
 
     for (const [sheetType, expectedCols] of [

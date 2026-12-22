@@ -726,13 +726,19 @@ function SettingsContent({ user }: { user: ClientUser }) {
           </div>
 
           {connectionTab === "IMAP" ? (
-            <form onSubmit={handleConnectImap} className="space-y-3">
+            <form
+              onSubmit={handleConnectImap}
+              autoComplete="off"
+              className="space-y-3"
+            >
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Gmail Address
                 </label>
                 <input
                   type="email"
+                  name="gmail-imap-email"
+                  autoComplete="off"
                   required
                   value={imapEmail}
                   onChange={(e) => setImapEmail(e.target.value)}
@@ -749,6 +755,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
                   <KeyRound className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
                   <input
                     type={showPass ? "text" : "password"}
+                    name="gmail-imap-app-password"
+                    autoComplete="new-password"
                     required
                     value={imapPassword}
                     onChange={(e) => setImapPassword(e.target.value)}

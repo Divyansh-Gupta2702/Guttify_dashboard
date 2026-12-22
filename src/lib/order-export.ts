@@ -10,6 +10,7 @@ export const CONFIRMATION_EXCEL_COLUMNS = [
   "DATE",
   "NAME",
   "CUSTOMER NUMBER",
+  "Order",
   "ADDRESS",
   "DISTRICT",
   "STATE",
@@ -17,13 +18,13 @@ export const CONFIRMATION_EXCEL_COLUMNS = [
   "PAYMENT MODE",
   "PREPAID AMOUNT",
   "COD AMOUNT",
-  "Order",
 ] as const;
 
 export const DISPATCH_EXCEL_COLUMNS = [
   "DATE",
   "NAME",
   "CUSTOMER NUMBER",
+  "Order",
   "ALTERNATE NUMBER",
   "DELIVERY TEAM NUMBER",
   "ADDRESS",
@@ -36,13 +37,13 @@ export const DISPATCH_EXCEL_COLUMNS = [
   "BOX WEIGHT",
   "DOCKET ID",
   "COURIER",
-  "Order",
 ] as const;
 
 export const LOGISTICS_EXCEL_COLUMNS = [
   "DATE",
   "NAME",
   "CUSTOMER NUMBER",
+  "Order",
   "ADDRESS",
   "DISTRICT",
   "STATE",
@@ -51,13 +52,13 @@ export const LOGISTICS_EXCEL_COLUMNS = [
   "PREPAID AMOUNT",
   "COD AMOUNT",
   "ORDER STATUS",
-  "Order",
 ] as const;
 
 export const MASTER_EXCEL_COLUMNS = [
   "DATE",
   "NAME",
   "CUSTOMER NUMBER",
+  "Order",
   "ALTERNATE NUMBER",
   "DELIVERY TEAM NUMBER",
   "ADDRESS",
@@ -71,7 +72,6 @@ export const MASTER_EXCEL_COLUMNS = [
   "DOCKET ID",
   "COURIER",
   "ORDER STATUS",
-  "Order",
 ] as const;
 
 export const ORDER_EXCEL_COLUMNS = DISPATCH_EXCEL_COLUMNS;
