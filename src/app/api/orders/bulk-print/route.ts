@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth";
 import { query } from "@/lib/db";
+import { getDayBoundsUtc } from "@/lib/order-export";
 
 function safeTimezone(tz?: string | null): string {
   const candidate = (tz || "Asia/Kolkata").trim();
@@ -43,49 +44,60 @@ export async function GET(request: Request) {
       ? rawDate
       : getTodayInTimezone(tz);
 
-  const res = await query(
-    `SELECT o.*,
-            l."name" AS "lead_name",
-            l."phone" AS "lead_phone",
-            l."city" AS "lead_city",
-            COALESCE(
-              (SELECT json_agg(oi.*) FROM "OrderItem" oi WHERE oi."orderId" = o."id"),
-              '[]'::json
-            ) AS "items"
-     FROM "Order" o
-     LEFT JOIN "Lead" l ON l."id" = o."leadId"
-     WHERE o."status" IN ('CONFIRMED', 'DISPATCHED')
-       AND (
-         (o."confirmedAt" AT TIME ZONE $1)::date = $2::date
-         OR (o."dispatchedAt" AT TIME ZONE $1)::date = $2::date
-         OR (
-           o."confirmedAt" IS NULL
-           AND o."dispatchedAt" IS NULL
-           AND (o."createdAt" AT TIME ZONE $1)::date = $2::date
+  const { startIso, endIso } = getDayBoundsUtc(date, tz);
+
+  try {
+    const res = await query(
+      `SELECT o.*,
+              l."name" AS "lead_name",
+              l."phone" AS "lead_phone",
+              l."city" AS "lead_city",
+              COALESCE(
+                (SELECT json_agg(oi.*) FROM "OrderItem" oi WHERE oi."orderId" = o."id"),
+                '[]'::json
+              ) AS "items"
+       FROM "Order" o
+       LEFT JOIN "Lead" l ON l."id" = o."leadId"
+       WHERE o."status" IN ('CONFIRMED', 'DISPATCHED')
+         AND (
+           (o."confirmedAt" >= $1::timestamptz AND o."confirmedAt" < $2::timestamptz)
+           OR (o."dispatchedAt" >= $1::timestamptz AND o."dispatchedAt" < $2::timestamptz)
+           OR (
+             o."confirmedAt" IS NULL
+             AND o."dispatchedAt" IS NULL
+             AND o."createdAt" >= $1::timestamptz
+             AND o."createdAt" < $2::timestamptz
+           )
          )
-       )
-     ORDER BY COALESCE(o."confirmedAt", o."dispatchedAt", o."createdAt") ASC`,
-    [tz, date]
-  );
+       ORDER BY COALESCE(o."confirmedAt", o."dispatchedAt", o."createdAt") ASC`,
+      [startIso, endIso]
+    );
 
-  const orders = res.rows.map((row) => {
-    const { lead_name, lead_phone, lead_city, ...orderFields } = row as Record<
-      string,
-      unknown
-    >;
-    return {
-      ...orderFields,
-      lead: {
-        name: lead_name ?? "",
-        phone: lead_phone ?? "",
-        city: lead_city ?? "",
-      },
-    };
-  });
+    const orders = res.rows.map((row) => {
+      const { lead_name, lead_phone, lead_city, ...orderFields } = row as Record<
+        string,
+        unknown
+      >;
+      return {
+        ...orderFields,
+        lead: {
+          name: lead_name ?? "",
+          phone: lead_phone ?? "",
+          city: lead_city ?? "",
+        },
+      };
+    });
 
-  return NextResponse.json({
-    date,
-    count: orders.length,
-    orders,
-  });
+    return NextResponse.json({
+      date,
+      count: orders.length,
+      orders,
+    });
+  } catch (error) {
+    console.error("Bulk print query failed:", error);
+    return NextResponse.json(
+      { error: "Failed to load orders for bulk print." },
+      { status: 500 }
+    );
+  }
 }

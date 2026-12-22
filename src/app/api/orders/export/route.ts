@@ -3,6 +3,7 @@ import { requireSession } from "@/lib/auth";
 import { query } from "@/lib/db";
 import {
   createOrdersExcelBuffer,
+  getDayBoundsUtc,
   type OrderExportRecord,
   type OrderExportSheetType,
 } from "@/lib/order-export";
@@ -106,12 +107,13 @@ export async function GET(request: Request) {
   }
 
   if (isValidIsoDate(dateParam)) {
-    params.push(tz);
-    const tzParam = `$${params.length}`;
-    params.push(dateParam);
-    const dateSqlParam = `$${params.length}`;
+    const { startIso, endIso } = getDayBoundsUtc(dateParam, tz);
+    params.push(startIso);
+    const startParam = `$${params.length}`;
+    params.push(endIso);
+    const endParam = `$${params.length}`;
     conditions.push(
-      `(COALESCE(o."confirmedAt", o."dispatchedAt", o."createdAt") AT TIME ZONE ${tzParam})::date = ${dateSqlParam}::date`
+      `COALESCE(o."confirmedAt", o."dispatchedAt", o."createdAt") >= ${startParam}::timestamptz AND COALESCE(o."confirmedAt", o."dispatchedAt", o."createdAt") < ${endParam}::timestamptz`
     );
   }
 

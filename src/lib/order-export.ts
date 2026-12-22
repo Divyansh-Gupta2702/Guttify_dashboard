@@ -315,6 +315,52 @@ function buildOrderSlipCardHtml(order: OrderExportRecord): string {
   </div>`;
 }
 
+export function getDayBoundsUtc(
+  dateStr: string,
+  tz = "Asia/Kolkata"
+): { startIso: string; endIso: string } {
+  const [y, m, d] = dateStr.split("-").map((n) => parseInt(n, 10));
+  const approxUtc = Date.UTC(y, m - 1, d, 0, 0, 0);
+
+  let safeTz = tz;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: safeTz });
+  } catch {
+    safeTz = "Asia/Kolkata";
+  }
+
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: safeTz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date(approxUtc));
+
+  const get = (type: string) =>
+    parseInt(parts.find((p) => p.type === type)?.value ?? "0", 10);
+  const localHour = get("hour") === 24 ? 0 : get("hour");
+  const tzAsUtc = Date.UTC(
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    localHour,
+    get("minute"),
+    get("second")
+  );
+  const offsetMs = tzAsUtc - approxUtc;
+  const startMs = approxUtc - offsetMs;
+  const endMs = startMs + 24 * 60 * 60 * 1000;
+
+  return {
+    startIso: new Date(startMs).toISOString(),
+    endIso: new Date(endMs).toISOString(),
+  };
+}
+
 export function chunkArray<T>(items: T[], size: number): T[][] {
   if (size <= 0) return [items];
   const chunks: T[][] = [];

@@ -6,6 +6,7 @@ import {
   CONFIRMATION_EXCEL_COLUMNS,
   createOrdersExcelBuffer,
   DISPATCH_EXCEL_COLUMNS,
+  getDayBoundsUtc,
   LOGISTICS_EXCEL_COLUMNS,
   MASTER_EXCEL_COLUMNS,
   type OrderExportRecord,
@@ -212,6 +213,14 @@ describe("order-export", () => {
       NAME: "Priya Sen",
       "ORDER STATUS": "Confirmed",
       Order: "Liver Care (×2)",
+    });
+  });
+
+  it("computes UTC day bounds for Asia/Kolkata", () => {
+    const bounds = getDayBoundsUtc("2026-12-22", "Asia/Kolkata");
+    expect(bounds).toEqual({
+      startIso: "2026-12-21T18:30:00.000Z",
+      endIso: "2026-12-22T18:30:00.000Z",
     });
   });
 
