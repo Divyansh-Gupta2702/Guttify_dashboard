@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
-  Globe,
   KeyRound,
   Save,
   Trash2,
@@ -72,7 +71,6 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
   const [leadsAllowed, setLeadsAllowed] = useState("");
   const [dailyTarget, setDailyTarget] = useState("5000");
   const [monthlyTarget, setMonthlyTarget] = useState("150000");
-  const [ipInput, setIpInput] = useState("");
   const [nameInput, setNameInput] = useState("");
   const [roleInput, setRoleInput] = useState("AGENT");
   const [newPassword, setNewPassword] = useState("");
@@ -99,7 +97,6 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
             );
             setDailyTarget(String(a.dailyTargetAmount ?? 5000));
             setMonthlyTarget(String(a.monthlyTargetAmount ?? 150000));
-            setIpInput(a.registeredIp ?? "");
             setNameInput(a.name ?? "");
             setRoleInput(a.role ?? "AGENT");
           }
@@ -189,17 +186,6 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
         monthlyTargetAmount: parsedMonthly,
       },
       "Target limits updated."
-    );
-  }
-
-  async function handleSaveIp(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = ipInput.trim();
-    await patchAgent(
-      { registeredIp: trimmed === "" ? null : trimmed },
-      trimmed === ""
-        ? "IP address cleared."
-        : `IP address updated to ${trimmed}.`
     );
   }
 
@@ -501,42 +487,44 @@ function AgentProfileContent({ user }: { user: ClientUser }) {
         </form>
         )}
 
-          <form
-            onSubmit={handleResetPassword}
-            className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
-          >
-            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <KeyRound className="h-4 w-4 text-indigo-600" />
-              Reset Password
-            </h2>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                minLength={6}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="New password (6+ chars)"
-                className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-              />
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-              >
-                Set Password
-              </button>
-            </div>
-          </form>
+          {user.role === "ADMIN" && (
+            <form
+              onSubmit={handleResetPassword}
+              className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+            >
+              <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <KeyRound className="h-4 w-4 text-indigo-600" />
+                Reset Password
+              </h2>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="New password (6+ chars)"
+                  className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Set Password
+                </button>
+              </div>
+            </form>
+          )}
 
-          {agent.role === "AGENT" && (
+          {user.role === "ADMIN" && agent.role === "AGENT" && (
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
               <h2 className="text-base font-bold text-slate-900">
                 Reassign Open Leads
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                Move all open leads (not Converted, Lost, or Closed) from{" "}
-                {agent.name} to another active agent or back to the Round-Robin
-                pool.
+                Move all open leads (not Order Submitted, Not Interested, or
+                Wrong Number) from {agent.name} to another active agent or back
+                to the Round-Robin pool.
               </p>
               <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
                 <select

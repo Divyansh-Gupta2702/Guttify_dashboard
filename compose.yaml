@@ -40,7 +40,7 @@ services:
       ENCRYPTION_KEY: "${ENCRYPTION_KEY:-}"
       AUTO_DB_PUSH: "${AUTO_DB_PUSH:-true}"
       AUTO_DB_SEED: "${AUTO_DB_SEED:-true}"
-      AUTH_SECRET: "${AUTH_SECRET:-change-this-to-a-long-random-secret}"
+      AUTH_SECRET: "${AUTH_SECRET:?AUTH_SECRET must be set to a random 32+ char secret in .env}"
       GMAIL_IMAP_EMAIL: "${GMAIL_IMAP_EMAIL:-}"
       GMAIL_IMAP_APP_PASSWORD: "${GMAIL_IMAP_APP_PASSWORD:-}"
       GMAIL_IMAP_HOST: "${GMAIL_IMAP_HOST:-imap.gmail.com}"

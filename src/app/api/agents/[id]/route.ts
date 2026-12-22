@@ -353,7 +353,7 @@ export async function PATCH(
           `UPDATE "Lead"
            SET "assignedAgentId" = $1, "updatedAt" = NOW()
            WHERE "assignedAgentId" = $2
-             AND "status" NOT IN ('CONVERTED', 'LOST', 'CLOSED')`,
+             AND "status" NOT IN ('ORDER_SUBMITTED', 'NOT_INTERESTED', 'WRONG_NUMBER')`,
           [parsed.data.reassignOpenLeadsTo, id]
         );
       }

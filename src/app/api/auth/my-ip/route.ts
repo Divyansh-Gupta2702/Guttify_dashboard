@@ -42,5 +42,6 @@ export async function GET(request: Request) {
     serverPrivateIps,
     inDockerContainer: isRunningInDockerContainer(),
     hasAccount: Boolean(existingUser),
+    existingAccount: existingUser ?? null,
   });
 }

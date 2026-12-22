@@ -27,7 +27,6 @@ export async function GET() {
      ORDER BY "isActive" DESC, "createdAt" ASC`
   );
 
-  emitRealtimeEvent("agents", "created");
   return NextResponse.json({ users: res.rows });
 }
 
@@ -60,8 +59,7 @@ export async function POST(request: Request) {
 
   const parsed = createStaffSchema.safeParse(body.data);
   if (!parsed.success) {
-    emitRealtimeEvent("agents", "created");
-  return NextResponse.json(
+    return NextResponse.json(
       {
         error:
           parsed.error.issues[0]?.message ||
@@ -78,8 +76,7 @@ export async function POST(request: Request) {
     [normalizedEmail]
   );
   if (existing) {
-    emitRealtimeEvent("agents", "created");
-  return NextResponse.json(
+    return NextResponse.json(
       { error: `An account with email ${normalizedEmail} already exists.` },
       { status: 409 }
     );

@@ -54,7 +54,12 @@ export async function POST(request: Request) {
     let records: Array<Record<string, unknown>> = [];
     try {
       const arrayBuffer = await file.arrayBuffer();
-      const workbook = XLSX.read(Buffer.from(arrayBuffer), { type: "buffer" });
+      const workbook = XLSX.read(Buffer.from(arrayBuffer), {
+        type: "buffer",
+        cellFormula: false,
+        cellHTML: false,
+        cellStyles: false,
+      });
       const firstSheetName = workbook.SheetNames[0];
       if (!firstSheetName) {
         return NextResponse.json(

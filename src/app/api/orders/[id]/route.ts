@@ -350,6 +350,15 @@ export async function PATCH(
         { status: 400 }
       );
     }
+    if (courierName?.trim() && !ALLOWED_COURIER_PARTNERS.has(courierName.trim())) {
+      return NextResponse.json(
+        {
+          error:
+            "Courier partner must be one of: Shiprocket, DTDC, Speedpost, or Delhivery.",
+        },
+        { status: 400 }
+      );
+    }
 
     await query(
       `UPDATE "Order"

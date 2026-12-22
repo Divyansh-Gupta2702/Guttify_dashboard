@@ -642,8 +642,26 @@ export default function LoginPage() {
               <form onSubmit={handleAgentResetSubmit} className="space-y-4">
                 <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs">
                   <p className="text-[11px] text-indigo-800/80">
-                    Enter your agent name in the sign-in field above, then submit a new password here. Your Manager will approve the reset in Settings.
+                    Enter your agent name and a new password below. Your Manager will approve the reset in Settings.
                   </p>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Agent Name *
+                  </label>
+                  <div className="relative">
+                    <User className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                      placeholder="Enter your full name"
+                    />
+                  </div>
                 </div>
 
                 <div>

@@ -71,20 +71,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
   const [showPass, setShowPass] = useState(false);
 
   const [agents, setAgents] = useState<AgentRow[]>([]);
-  const [staffUsers, setStaffUsers] = useState<
-    Array<{
-      id: string;
-      name: string;
-      email: string | null;
-      role: string;
-      isActive: boolean;
-      createdAt: string;
-    }>
-  >([]);
-  const [staffName, setStaffName] = useState("");
-  const [staffEmail, setStaffEmail] = useState("");
-  const [staffPassword, setStaffPassword] = useState("");
-  const [staffRole] = useState<"TEAM_LEAD">("TEAM_LEAD");
   const [toast, setToast] = useState<{
     type: "success" | "error";
     text: string;
@@ -93,23 +79,11 @@ function SettingsContent({ user }: { user: ClientUser }) {
 
   // New agent form
   const [agentName, setAgentName] = useState("");
-  const [agentIp, setAgentIp] = useState("");
   const [agentPassword, setAgentPassword] = useState("");
   const [agentRole, setAgentRole] = useState("AGENT");
   const [agentLeadsAllowed, setAgentLeadsAllowed] = useState("");
   const [agentDailyTarget, setAgentDailyTarget] = useState("5000");
   const [agentMonthlyTarget, setAgentMonthlyTarget] = useState("150000");
-
-  // Inline password reset state
-  const [resettingAgentId, setResettingAgentId] = useState<string | null>(null);
-  const [resetAgentPassword, setResetAgentPassword] = useState("");
-
-  // Inline agent edits: { [agentId]: { leadsAllowed: string; dailyTarget: string; monthlyTarget: string } }
-  const [agentEdits, setAgentEdits] = useState<
-    Record<string, { leadsAllowed: string; dailyTarget: string; monthlyTarget: string }>
-  >({});
-  const [serverPrivateIps, setServerPrivateIps] = useState<string[]>([]);
-  const [inDockerContainer, setInDockerContainer] = useState(false);
 
   // Shiprocket pincode validation config
   const [srConnected, setSrConnected] = useState(false);
@@ -119,28 +93,17 @@ function SettingsContent({ user }: { user: ClientUser }) {
   const [srPickup, setSrPickup] = useState("110030");
 
   const loadAll = useCallback(async (silent = false) => {
-    const [gRes, aRes, uRes, ipRes, srRes] = await Promise.all([
+    const [gRes, aRes, srRes] = await Promise.all([
       fetch("/api/gmail/status"),
       fetch("/api/agents"),
-      fetch("/api/users"),
-      fetch("/api/auth/my-ip"),
       fetch("/api/shiprocket/config"),
     ]);
-    if (uRes.ok) {
-      const uJson = await uRes.json();
-      setStaffUsers(uJson.users ?? []);
-    }
     if (srRes.ok) {
       const srJson = await srRes.json();
       setSrConnected(Boolean(srJson.connected));
       setSrSource(srJson.source ?? null);
       if (srJson.email) setSrEmail((prev) => prev || srJson.email);
       if (!silent && srJson.pickupPostcode) setSrPickup(srJson.pickupPostcode);
-    }
-    if (ipRes.ok) {
-      const ipJson = await ipRes.json();
-      setServerPrivateIps(ipJson.serverPrivateIps ?? []);
-      setInDockerContainer(Boolean(ipJson.inDockerContainer));
     }
     if (gRes.ok) {
       const gJson = (await gRes.json()) as GmailStatus;
@@ -158,30 +121,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
       const aJson = await aRes.json();
       const list = aJson.agents as AgentRow[];
       setAgents(list);
-      setAgentEdits((prev) => {
-        if (!silent) {
-          const draft: Record<string, { leadsAllowed: string; dailyTarget: string; monthlyTarget: string }> = {};
-          for (const ag of list) {
-            draft[ag.id] = {
-              leadsAllowed: ag.leadsAllowed === null ? "" : String(ag.leadsAllowed),
-              dailyTarget: String(ag.dailyTargetAmount ?? 5000),
-              monthlyTarget: String(ag.monthlyTargetAmount ?? 150000),
-            };
-          }
-          return draft;
-        }
-        const next = { ...prev };
-        for (const ag of list) {
-          if (!next[ag.id]) {
-            next[ag.id] = {
-              leadsAllowed: ag.leadsAllowed === null ? "" : String(ag.leadsAllowed),
-              dailyTarget: String(ag.dailyTargetAmount ?? 5000),
-              monthlyTarget: String(ag.monthlyTargetAmount ?? 150000),
-            };
-          }
-        }
-        return next;
-      });
     }
   }, []);
 
@@ -351,48 +290,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
     await loadAll();
   }
 
-  async function handleCreateStaff(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch("/api/users", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: staffName,
-        email: staffEmail,
-        password: staffPassword,
-        role: staffRole,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setToast({ type: "error", text: json.error || "Failed to create account" });
-      return;
-    }
-    setStaffName("");
-    setStaffEmail("");
-    setStaffPassword("");
-    setToast({ type: "success", text: json.message || "Staff account created." });
-    await loadAll();
-  }
-
-  async function handleToggleStaffActive(staffId: string, currentActive: boolean) {
-    const res = await fetch(`/api/users/${staffId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isActive: !currentActive }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setToast({ type: "error", text: json.error || "Failed to update account" });
-      return;
-    }
-    setToast({
-      type: "success",
-      text: `Account ${!currentActive ? "activated" : "deactivated"}.`,
-    });
-    await loadAll();
-  }
-
   async function handleCreateAgent(e: React.FormEvent) {
     e.preventDefault();
     const res = await fetch("/api/agents", {
@@ -420,7 +317,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
       return;
     }
     setAgentName("");
-    setAgentIp("");
     setAgentPassword("");
     setAgentLeadsAllowed("");
     setAgentDailyTarget("5000");
@@ -437,97 +333,6 @@ function SettingsContent({ user }: { user: ClientUser }) {
           : `Added ${roleLabel} ${json.agent.name}.`,
     });
     await loadAll();
-  }
-
-  async function handleSaveAgentLimits(agent: AgentRow) {
-    const draft = agentEdits[agent.id];
-    if (!draft) return;
-    const leadsAllowed =
-      draft.leadsAllowed.trim() === "" ? null : Number(draft.leadsAllowed);
-    const dailyTargetAmount =
-      draft.dailyTarget.trim() === "" ? 0 : Number(draft.dailyTarget);
-    const monthlyTargetAmount =
-      draft.monthlyTarget.trim() === "" ? 0 : Number(draft.monthlyTarget);
-
-    if (leadsAllowed !== null && (!Number.isInteger(leadsAllowed) || leadsAllowed < 0)) {
-      setToast({
-        type: "error",
-        text: "Leads allowed must be a whole number (0 or higher), or blank (no leads assigned).",
-      });
-      return;
-    }
-    if (
-      !Number.isFinite(dailyTargetAmount) ||
-      dailyTargetAmount < 0 ||
-      !Number.isFinite(monthlyTargetAmount) ||
-      monthlyTargetAmount < 0
-    ) {
-      setToast({ type: "error", text: "Daily target must be 0 or higher." });
-      return;
-    }
-
-    const res = await fetch(`/api/agents/${agent.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadsAllowed, dailyTargetAmount, monthlyTargetAmount }),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      setToast({
-        type: "success",
-        text:
-          json.assignedUnassignedCount > 0
-            ? `Updated limits for ${agent.name} and assigned ${json.assignedUnassignedCount} unassigned lead(s).`
-            : `Updated limits & daily target for ${agent.name}.`,
-      });
-      await loadAll();
-    } else {
-      const json = await res.json().catch(() => ({}));
-      setToast({
-        type: "error",
-        text: json.error || `Failed to update limits for ${agent.name}.`,
-      });
-    }
-  }
-
-  async function handleToggleAgent(agent: AgentRow) {
-    const nextIsActive = agent.pausedByManager ? true : false;
-    const res = await fetch(`/api/agents/${agent.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isActive: nextIsActive }),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      if (!nextIsActive) {
-        setToast({
-          type: "success",
-          text: `Paused ${agent.name}. Only a Manager can allow them back into the leads pool.`,
-        });
-      } else if (json.assignedUnassignedCount > 0) {
-        setToast({
-          type: "success",
-          text: `Allowed ${agent.name} in the leads pool and assigned ${json.assignedUnassignedCount} unassigned lead(s).`,
-        });
-      } else if (json.agent?.isActive) {
-        setToast({
-          type: "success",
-          text: `Allowed ${agent.name} in the leads pool (currently online & active).`,
-        });
-      } else {
-        setToast({
-          type: "success",
-          text: `Allowed ${agent.name} in the leads pool. They will become active automatically when they come online.`,
-        });
-      }
-      await loadAll();
-    } else {
-      const json = await res.json().catch(() => ({}));
-      setToast({
-        type: "error",
-        text: json.error || `Failed to update ${agent.name}.`,
-      });
-    }
   }
 
   async function handleApproval(
@@ -589,52 +394,10 @@ function SettingsContent({ user }: { user: ClientUser }) {
     await loadAll();
   }
 
-  async function handleDirectResetAgentPassword(agent: AgentRow) {
-    if (resetAgentPassword.length < 6) {
-      setToast({
-        type: "error",
-        text: "New password must be at least 6 characters.",
-      });
-      return;
-    }
-    const res = await fetch(`/api/agents/${agent.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: resetAgentPassword }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setToast({
-        type: "error",
-        text: json.error || "Failed to reset password.",
-      });
-      return;
-    }
-    setResettingAgentId(null);
-    setResetAgentPassword("");
-    setToast({
-      type: "success",
-      text: `Updated password for ${agent.name}.`,
-    });
-    await loadAll();
-  }
-
-  async function handleDeleteAgent(agent: AgentRow) {
-    const res = await fetch(`/api/agents/${agent.id}`, { method: "DELETE" });
-    const json = await res.json();
-    if (!res.ok) {
-      setToast({ type: "error", text: json.error || "Cannot remove agent" });
-      return;
-    }
-    setToast({ type: "success", text: `Removed ${agent.name}.` });
-    await loadAll();
-  }
-
   const pendingAgents = agents.filter((a) => a.approvalStatus === "PENDING");
   const pendingPasswordResets = agents.filter(
     (a) => a.hasPendingPasswordReset
   );
-  const rosterAgents = agents.filter((a) => a.approvalStatus !== "PENDING");
 
   return (
     <div className="space-y-6">
