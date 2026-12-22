@@ -995,6 +995,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
       <div className="grid gap-6 lg:grid-cols-2">
         <form
           onSubmit={handleCreateAgent}
+          autoComplete="off"
           className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
         >
           <div className="flex items-center gap-2">
@@ -1016,6 +1017,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
           </select>
           <input
             type="text"
+            name="team-member-name"
+            autoComplete="off"
             value={agentName}
             onChange={(e) => setAgentName(e.target.value)}
             required
@@ -1025,6 +1028,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
           />
           <input
             type="password"
+            name="team-member-password"
+            autoComplete="new-password"
             required
             minLength={6}
             value={agentPassword}
@@ -1093,6 +1098,7 @@ function SettingsContent({ user }: { user: ClientUser }) {
         {/* Shiprocket Pincode Validation Card */}
         <form
           onSubmit={handleConnectShiprocket}
+          autoComplete="off"
           className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
         >
           <div className="space-y-3">
@@ -1128,6 +1134,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
               </label>
               <input
                 type="email"
+                name="shiprocket-api-email"
+                autoComplete="off"
                 required
                 value={srEmail}
                 onChange={(e) => setSrEmail(e.target.value)}
@@ -1142,6 +1150,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
                 </label>
                 <input
                   type="password"
+                  name="shiprocket-api-password"
+                  autoComplete="new-password"
                   required
                   value={srPassword}
                   onChange={(e) => setSrPassword(e.target.value)}
@@ -1155,6 +1165,8 @@ function SettingsContent({ user }: { user: ClientUser }) {
                 </label>
                 <input
                   type="text"
+                  name="shiprocket-pickup-pincode"
+                  autoComplete="off"
                   inputMode="numeric"
                   maxLength={6}
                   required
