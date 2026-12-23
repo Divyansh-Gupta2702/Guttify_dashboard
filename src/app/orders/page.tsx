@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Check,
   FileSpreadsheet,
+  History,
   MapPin,
   PackageCheck,
   Pencil,
@@ -70,6 +71,13 @@ interface OrderRecord {
     quantity: number;
     unitPrice: number;
     lineTotal: number;
+  }>;
+  logs?: Array<{
+    id: string;
+    actorName: string;
+    action: string;
+    details?: string | null;
+    createdAt: string;
   }>;
 }
 
@@ -280,7 +288,13 @@ function OrdersContent({ user }: { user: ClientUser }) {
   const [managerNotes, setManagerNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [shipmentFilter, setShipmentFilter] = useState<string>("ALL");
+  const [stuckOnly, setStuckOnly] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("stuck") === "true";
+  });
   const [eodDate, setEodDate] = useState<string>(getTodayLocalDateInput);
+  const [exportDate, setExportDate] = useState<string>("");
+  const [expandedLogOrderId, setExpandedLogOrderId] = useState<string | null>(null);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [bulkPrinting, setBulkPrinting] = useState(false);
 
@@ -307,6 +321,9 @@ function OrdersContent({ user }: { user: ClientUser }) {
       }
       if (shipmentFilter !== "ALL") {
         params.set("shipmentStatus", shipmentFilter);
+      }
+      if (exportDate) {
+        params.set("date", exportDate);
       }
 
       const res = await fetch(`/api/orders/export?${params.toString()}`);
@@ -379,7 +396,8 @@ function OrdersContent({ user }: { user: ClientUser }) {
       params.set("pageSize", "50");
       if (statusFilter !== "ALL") params.set("status", statusFilter);
       if (shipmentFilter !== "ALL") params.set("shipmentStatus", shipmentFilter);
-      if (user.role === "AGENT" && search.trim()) {
+      if (stuckOnly) params.set("stuck", "true");
+      if (search.trim()) {
         params.set("search", search.trim());
       }
       const res = await fetch(`/api/orders?${params.toString()}`);
@@ -391,7 +409,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
       }
       if (!silent) setLoading(false);
     },
-    [statusFilter, shipmentFilter, page, search, user.role]
+    [statusFilter, shipmentFilter, stuckOnly, page, search]
   );
 
   useEffect(() => {
@@ -607,23 +625,43 @@ function OrdersContent({ user }: { user: ClientUser }) {
         <div className="flex flex-wrap items-center gap-2 self-start">
           {user.role !== "AGENT" && (
             <>
-              <button
-                type="button"
-                disabled={downloadingExcel}
-                onClick={handleDownloadExcel}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-50"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
-                {downloadingExcel
-                  ? "Exporting..."
-                  : user.role === "CONFIRMATION_EXECUTIVE"
-                    ? "Download Confirmation Excel"
-                    : user.role === "DISPATCH_EXECUTIVE"
-                      ? "Download Dispatch Excel"
-                      : user.role === "LOGISTICS_EXECUTIVE"
-                        ? "Download Logistics Excel"
-                        : "Download Master Excel"}
-              </button>
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 shadow-xs">
+                <input
+                  type="date"
+                  value={exportDate}
+                  onChange={(e) => setExportDate(e.target.value)}
+                  aria-label="Excel export date (optional)"
+                  title="Optional date filter for Excel export"
+                  className="text-xs font-medium text-slate-700 outline-none"
+                />
+                {exportDate && (
+                  <button
+                    type="button"
+                    onClick={() => setExportDate("")}
+                    className="text-[11px] font-semibold text-slate-400 hover:text-slate-600"
+                    title="Clear export date"
+                  >
+                    ×
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={downloadingExcel}
+                  onClick={handleDownloadExcel}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  {downloadingExcel
+                    ? "Exporting..."
+                    : user.role === "CONFIRMATION_EXECUTIVE"
+                      ? "Confirmation Excel"
+                      : user.role === "DISPATCH_EXECUTIVE"
+                        ? "Dispatch Excel"
+                        : user.role === "LOGISTICS_EXECUTIVE"
+                          ? "Logistics Excel"
+                          : "Master Excel"}
+                </button>
+              </div>
 
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 shadow-xs">
                 <input
@@ -712,22 +750,24 @@ function OrdersContent({ user }: { user: ClientUser }) {
         ))}
       </div>
 
-      {user.role === "AGENT" && (
-        <div className="relative max-w-md">
-          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            placeholder="Search by name, phone, product, or locality"
-            aria-label="Search my orders"
-            className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500"
-          />
-        </div>
-      )}
+      <div className="relative max-w-md">
+        <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
+          placeholder={
+            user.role === "AGENT" || user.role === "CONFIRMATION_EXECUTIVE"
+              ? "Search by name, phone, product, pincode, or locality"
+              : "Search by name, phone, product, AWB/docket, or pincode"
+          }
+          aria-label="Search orders"
+          className="w-full rounded-lg border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500"
+        />
+      </div>
 
       {/* Shipment Status Filter */}
       <div className="flex flex-wrap items-center gap-2">
@@ -746,10 +786,11 @@ function OrdersContent({ user }: { user: ClientUser }) {
             key={item.key}
             onClick={() => {
               setShipmentFilter(item.key);
+              setStuckOnly(false);
               setPage(1);
             }}
             className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
-              shipmentFilter === item.key
+              !stuckOnly && shipmentFilter === item.key
                 ? "bg-slate-900 text-white"
                 : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
@@ -757,6 +798,21 @@ function OrdersContent({ user }: { user: ClientUser }) {
             {item.label}
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => {
+            setStuckOnly((v) => !v);
+            setShipmentFilter("ALL");
+            setPage(1);
+          }}
+          className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+            stuckOnly
+              ? "bg-amber-600 text-white"
+              : "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+          }`}
+        >
+          Stuck &gt; 5 Days
+        </button>
       </div>
 
       {/* Orders List */}
@@ -865,6 +921,51 @@ function OrdersContent({ user }: { user: ClientUser }) {
                   </span>
                 )}
               </div>
+
+              {order.logs && order.logs.length > 0 && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedLogOrderId((cur) =>
+                        cur === order.id ? null : order.id
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-indigo-600"
+                  >
+                    <History className="h-3 w-3" />
+                    {expandedLogOrderId === order.id
+                      ? "Hide History"
+                      : `History (${order.logs.length})`}
+                  </button>
+                  {expandedLogOrderId === order.id && (
+                    <div className="mt-2 space-y-1 rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-[11px]">
+                      {order.logs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="flex flex-wrap items-center justify-between gap-2 text-slate-600"
+                        >
+                          <span>
+                            <strong className="text-slate-800">
+                              {log.actorName}
+                            </strong>{" "}
+                            • {log.action.replace(/_/g, " ")}
+                            {log.details ? ` — ${log.details}` : ""}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(log.createdAt).toLocaleString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">

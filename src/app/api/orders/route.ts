@@ -9,6 +9,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const status = searchParams.get("status");
   const shipmentStatus = searchParams.get("shipmentStatus");
+  const stuck = searchParams.get("stuck") === "true";
   const search = searchParams.get("search")?.trim();
   const page = Math.min(1000, Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1));
   const pageSize = Math.min(
@@ -29,6 +30,11 @@ export async function GET(request: Request) {
   if (shipmentStatus && shipmentStatus !== "ALL") {
     params.push(shipmentStatus);
     conditions.push(`o."shipmentStatus" = $${params.length}`);
+  }
+  if (stuck) {
+    conditions.push(
+      `o."status" = 'DISPATCHED' AND COALESCE(o."shipmentStatus", 'IN_TRANSIT') = 'IN_TRANSIT' AND COALESCE(o."dispatchedAt", o."createdAt") < NOW() - INTERVAL '5 days'`
+    );
   }
   if (search) {
     params.push(`%${search}%`);
@@ -59,7 +65,11 @@ export async function GET(request: Request) {
               COALESCE(
                 (SELECT json_agg(oi.*) FROM "OrderItem" oi WHERE oi."orderId" = o."id"),
                 '[]'::json
-              ) AS "items"
+              ) AS "items",
+              COALESCE(
+                (SELECT json_agg(ol.* ORDER BY ol."createdAt" DESC) FROM "OrderLog" ol WHERE ol."orderId" = o."id"),
+                '[]'::json
+              ) AS "logs"
        FROM "Order" o
        LEFT JOIN "Lead" l ON l."id" = o."leadId"
        LEFT JOIN "User" a ON a."id" = o."agentId"

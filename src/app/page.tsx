@@ -276,9 +276,13 @@ function DashboardContent({ user }: { user: ClientUser }) {
             ₹{(summary?.rtoRevenue ?? 0).toLocaleString("en-IN")} returned
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Stuck &gt; 5 Days
+        <Link
+          href="/orders?stuck=true"
+          className="block rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-amber-300 hover:bg-amber-50/30"
+        >
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <span>Stuck &gt; 5 Days</span>
+            <ArrowRight className="h-3.5 w-3.5 text-amber-600" />
           </div>
           <div className="mt-2 text-2xl font-bold text-amber-700">
             {loading ? "—" : summary?.stuckInTransitCount ?? 0}
@@ -286,7 +290,7 @@ function DashboardContent({ user }: { user: ClientUser }) {
           <div className="mt-1 text-xs text-slate-500">
             In-transit shipments needing follow-up
           </div>
-        </div>
+        </Link>
       </div>
 
       {/* Per-Agent Conversion Rate Table */}

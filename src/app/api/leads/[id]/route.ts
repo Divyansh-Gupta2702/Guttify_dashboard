@@ -65,7 +65,26 @@ async function fetchLeadWithDetails(
             LEFT JOIN "User" om ON om."id" = o."managerId"
             WHERE o."leadId" = l."id"
             ORDER BY o."createdAt" DESC
-            LIMIT 1) AS "order"
+            LIMIT 1) AS "order",
+            COALESCE(
+              CASE
+                WHEN LENGTH(REGEXP_REPLACE(l."phone", '\D', '', 'g')) >= 10 THEN (
+                  SELECT json_agg(rep ORDER BY rep."receivedAt" DESC)
+                  FROM (
+                    SELECT l2."id", l2."name", l2."status", l2."receivedAt",
+                           (SELECT json_build_object('id', ro."id", 'status', ro."status", 'productName', ro."productName", 'totalAmount', ro."totalAmount")
+                            FROM "Order" ro WHERE ro."leadId" = l2."id" ORDER BY ro."createdAt" DESC LIMIT 1) AS "order"
+                    FROM "Lead" l2
+                    WHERE l2."id" <> l."id"
+                      AND RIGHT(REGEXP_REPLACE(l2."phone", '\D', '', 'g'), 10) = RIGHT(REGEXP_REPLACE(l."phone", '\D', '', 'g'), 10)
+                    ORDER BY l2."receivedAt" DESC
+                    LIMIT 5
+                  ) rep
+                )
+                ELSE '[]'::json
+              END,
+              '[]'::json
+            ) AS "repeatHistory"
      FROM "Lead" l
      LEFT JOIN "User" ua ON ua."id" = l."assignedAgentId"
      WHERE l."id" = $1`,
@@ -116,6 +135,7 @@ const orderItemSchema = z.object({
 
 const patchLeadSchema = z.object({
   status: z.enum(LEAD_STATUSES).optional(),
+  callbackAt: z.string().max(64).nullable().optional(),
   callNotes: z.string().max(1000).optional(),
   newOrder: z.boolean().optional(),
   orderId: z.string().max(100).optional(),
@@ -207,7 +227,7 @@ export async function PATCH(
     );
   }
 
-  const { status, callNotes, assignedAgentId, order, newOrder } = parsed.data;
+  const { status, callbackAt, callNotes, assignedAgentId, order, newOrder } = parsed.data;
 
   const targetOrder = parsed.data.orderId
     ? await queryOne<{ id: string; status: string }>(
@@ -337,6 +357,23 @@ export async function PATCH(
 
       if (status) {
         updateData.status = status;
+        if (status === "CALLBACK_SCHEDULED") {
+          if (callbackAt) {
+            const parsedCb = new Date(callbackAt);
+            if (!Number.isNaN(parsedCb.getTime())) {
+              updateData.callbackAt = parsedCb;
+            }
+          } else if (callbackAt === null) {
+            updateData.callbackAt = null;
+          }
+        } else {
+          updateData.callbackAt = null;
+        }
+      } else if (callbackAt !== undefined) {
+        const parsedCb = callbackAt ? new Date(callbackAt) : null;
+        if (!parsedCb || !Number.isNaN(parsedCb.getTime())) {
+          updateData.callbackAt = parsedCb;
+        }
       }
 
       if (assignedAgentId !== undefined) {
@@ -478,6 +515,25 @@ export async function PATCH(
               ]
             );
         const savedOrderId = savedOrderRes.rows[0].id;
+
+        const orderAction =
+          newOrder || !targetOrder
+            ? "PLACED"
+            : isReorder
+              ? "REORDERED"
+              : "UPDATED";
+        await tx.query(
+          `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+           VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+          [
+            generateId(),
+            savedOrderId,
+            auth.user.userId,
+            auth.user.name,
+            orderAction,
+            `${summaryProductName} • ₹${finalAmount}`,
+          ]
+        );
 
         await tx.query(`DELETE FROM "OrderItem" WHERE "orderId" = $1`, [savedOrderId]);
         for (const item of normalizedItems) {
