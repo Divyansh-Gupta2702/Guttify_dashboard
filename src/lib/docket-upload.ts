@@ -62,7 +62,26 @@ export function normalizeCourierPartner(raw?: string | null): string | null {
 }
 
 function normalizeName(name: string): string {
-  return name.trim().toLowerCase().replace(/\s+/g, " ");
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function namesCompatible(a: string, b: string): boolean {
+  const normA = normalizeName(a);
+  const normB = normalizeName(b);
+  if (!normA || !normB) return true;
+  if (normA === normB) return true;
+
+  const tokensA = normA.split(" ").filter(Boolean);
+  const tokensB = normB.split(" ").filter(Boolean);
+  const [smaller, larger] =
+    tokensA.length <= tokensB.length ? [tokensA, tokensB] : [tokensB, tokensA];
+  const largerSet = new Set(larger);
+  return smaller.every((token) => largerSet.has(token));
 }
 
 /**
@@ -309,8 +328,25 @@ export function matchDocketRows(
     }
 
     let matches: ConfirmedOrderCandidate[] = [];
+    let nameMismatchReason: string | undefined;
+
+    const filterByRowName = (
+      candidatesForPhone: ConfirmedOrderCandidate[]
+    ): ConfirmedOrderCandidate[] => {
+      if (!row.name || candidatesForPhone.length === 0) {
+        return candidatesForPhone;
+      }
+      const compatible = candidatesForPhone.filter((m) =>
+        namesCompatible(row.name, m.leadName)
+      );
+      if (compatible.length === 0) {
+        nameMismatchReason = `Phone matches order for "${candidatesForPhone[0].leadName}", not "${row.name}".`;
+      }
+      return compatible;
+    };
+
     if (row.normalizedPhone.length >= 10) {
-      matches = byPhone.get(row.normalizedPhone) ?? [];
+      matches = filterByRowName(byPhone.get(row.normalizedPhone) ?? []);
     }
 
     // Fallback to alternate number (e.g. ALTRENTE NUMBER) if primary phone did not match
@@ -319,21 +355,21 @@ export function matchDocketRows(
       row.normalizedAlternatePhone &&
       row.normalizedAlternatePhone.length >= 10
     ) {
-      matches = byPhone.get(row.normalizedAlternatePhone) ?? [];
+      matches = filterByRowName(byPhone.get(row.normalizedAlternatePhone) ?? []);
     }
 
-    // Narrow multiple phone matches by name if available
+    // Narrow multiple phone matches by exact name if available
     if (matches.length > 1 && row.name) {
       const rowNormName = normalizeName(row.name);
-      const nameNarrowed = matches.filter(
+      const exactMatches = matches.filter(
         (m) => normalizeName(m.leadName) === rowNormName
       );
-      if (nameNarrowed.length > 0) {
-        matches = nameNarrowed;
+      if (exactMatches.length > 0) {
+        matches = exactMatches;
       }
     }
 
-    // Fallback to exact name match only if no phone was provided or matched
+    // Fallback to exact name match only if no phone was provided
     if (matches.length === 0 && !row.normalizedPhone && row.name) {
       matches = byName.get(normalizeName(row.name)) ?? [];
     }
@@ -370,7 +406,7 @@ export function matchDocketRows(
       phone: row.phone,
       courier: row.courier,
       status: "UNMATCHED",
-      reason: "No matching confirmed order found.",
+      reason: nameMismatchReason ?? "No matching confirmed order found.",
     };
   });
 }

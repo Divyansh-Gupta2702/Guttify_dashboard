@@ -137,4 +137,45 @@ describe("docket-upload helpers", () => {
     expect(results[1].docketId).toBe("UDR998878");
     expect(results[1].matchedOrder?.id).toBe("ord-11");
   });
+
+  it("does not assign a docket to a different customer sharing the same phone number", () => {
+    const candidates: ConfirmedOrderCandidate[] = [
+      {
+        id: "ord-priya",
+        leadName: "Priya Verma",
+        leadPhone: "9811122233",
+        productName: "Product A",
+        totalAmount: 999,
+        createdAt: "2026-12-15T10:00:00Z",
+      },
+      {
+        id: "ord-rahul",
+        leadName: "Rahul Sharma",
+        leadPhone: "9822233344",
+        productName: "Product B",
+        totalAmount: 1199,
+        createdAt: "2026-12-15T10:00:00Z",
+      },
+      {
+        id: "ord-amit",
+        leadName: "Amit Patel",
+        leadPhone: "9822233344",
+        productName: "Product C",
+        totalAmount: 799,
+        createdAt: "2026-12-16T10:00:00Z",
+      },
+    ];
+
+    const { rows } = extractDocketRows([
+      { "Dockit ID": "DCK-WRONG", Name: "Rahul Sharma", "Phone No.": "9811122233" },
+      { "Dockit ID": "DCK-RIGHT", Name: "Amit Patel", "Phone No.": "9822233344" },
+    ]);
+
+    const results = matchDocketRows(rows, candidates);
+    expect(results[0].status).toBe("UNMATCHED");
+    expect(results[0].matchedOrder).toBeUndefined();
+    expect(results[0].reason).toContain("Priya Verma");
+    expect(results[1].status).toBe("MATCHED");
+    expect(results[1].matchedOrder?.id).toBe("ord-amit");
+  });
 });
