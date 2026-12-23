@@ -23,6 +23,7 @@ import {
   type OrderExportSheetType,
 } from "@/lib/order-export";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import { DatePicker } from "@/components/DatePicker";
 import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import {
   COURIER_PARTNERS,
@@ -626,24 +627,13 @@ function OrdersContent({ user }: { user: ClientUser }) {
           {user.role !== "AGENT" && (
             <>
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 shadow-xs">
-                <input
-                  type="date"
+                <DatePicker
                   value={exportDate}
-                  onChange={(e) => setExportDate(e.target.value)}
-                  aria-label="Excel export date (optional)"
-                  title="Optional date filter for Excel export"
-                  className="text-xs font-medium text-slate-700 outline-none"
+                  onChange={setExportDate}
+                  placeholder="All dates"
+                  clearable
+                  ariaLabel="Excel export date (optional)"
                 />
-                {exportDate && (
-                  <button
-                    type="button"
-                    onClick={() => setExportDate("")}
-                    className="text-[11px] font-semibold text-slate-400 hover:text-slate-600"
-                    title="Clear export date"
-                  >
-                    ×
-                  </button>
-                )}
                 <button
                   type="button"
                   disabled={downloadingExcel}
@@ -664,12 +654,11 @@ function OrdersContent({ user }: { user: ClientUser }) {
               </div>
 
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 shadow-xs">
-                <input
-                  type="date"
+                <DatePicker
                   value={eodDate}
-                  onChange={(e) => setEodDate(e.target.value)}
-                  aria-label="Bulk print date"
-                  className="text-xs font-medium text-slate-700 outline-none"
+                  onChange={setEodDate}
+                  placeholder="Select date"
+                  ariaLabel="Bulk print date"
                 />
                 <button
                   type="button"
