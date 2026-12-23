@@ -154,6 +154,7 @@ export async function PATCH(
     if (role === "CONFIRMATION_EXECUTIVE" && order) {
       delete order.trackingNumber;
       delete order.courierName;
+      delete order.logs;
     }
     emitRealtimeEvent("orders", "confirmed");
     return NextResponse.json({ order });
@@ -232,6 +233,7 @@ export async function PATCH(
     if (role === "CONFIRMATION_EXECUTIVE" && order) {
       delete order.trackingNumber;
       delete order.courierName;
+      delete order.logs;
     }
     emitRealtimeEvent("orders", "address_updated");
     return NextResponse.json({ order });

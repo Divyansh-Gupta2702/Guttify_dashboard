@@ -922,7 +922,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 )}
               </div>
 
-              {order.logs && order.logs.length > 0 && (
+              {user.role !== "AGENT" &&
+                user.role !== "CONFIRMATION_EXECUTIVE" &&
+                order.logs &&
+                order.logs.length > 0 && (
                 <div className="pt-1">
                   <button
                     type="button"

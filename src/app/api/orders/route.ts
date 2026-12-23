@@ -109,6 +109,7 @@ export async function GET(request: Request) {
       auth.user.role === "CONFIRMATION_EXECUTIVE"
     ) {
       delete safeOrderFields.trackingNumber;
+      delete safeOrderFields.logs;
     }
     if (auth.user.role === "CONFIRMATION_EXECUTIVE") {
       delete safeOrderFields.courierName;
