@@ -42,6 +42,8 @@ interface LeadListItem {
   assignedAgentId: string | null;
   assignedAgent: { id: string; name: string; email: string } | null;
   receivedAt: string;
+  callbackAt?: string | null;
+  repeatLeadsCount?: number;
   order: {
     id: string;
     status: string;
@@ -55,6 +57,18 @@ interface LeadListItem {
 
 interface LeadDetail extends LeadListItem {
   rawEmailSnippet: string | null;
+  repeatHistory?: Array<{
+    id: string;
+    name: string;
+    status: string;
+    receivedAt: string;
+    order?: {
+      id: string;
+      status: string;
+      productName: string;
+      totalAmount: number;
+    } | null;
+  }>;
   callLogs: Array<{
     id: string;
     outcome: string;
@@ -93,6 +107,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [callbacksDueOnly, setCallbacksDueOnly] = useState(false);
   const [agentFilter, setAgentFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const [search, setSearch] = useState("");
@@ -105,6 +120,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
 
   // Call update form
   const [callStatus, setCallStatus] = useState("CONTACTED");
+  const [callbackAtInput, setCallbackAtInput] = useState("");
   const [callNotes, setCallNotes] = useState("");
   const [savingCall, setSavingCall] = useState(false);
 
@@ -131,6 +147,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
       params.set("page", String(page));
       params.set("pageSize", "50");
       if (statusFilter !== "ALL") params.set("status", statusFilter);
+      if (callbacksDueOnly) params.set("callbacksDue", "true");
       if (agentFilter) params.set("agentId", agentFilter);
       if (dateFilter) params.set("date", dateFilter);
       if (search.trim()) params.set("search", search.trim());
@@ -144,7 +161,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
       }
       if (!silent) setLoading(false);
     },
-    [statusFilter, agentFilter, dateFilter, search, page]
+    [statusFilter, callbacksDueOnly, agentFilter, dateFilter, search, page]
   );
 
   useEffect(() => {
@@ -193,6 +210,15 @@ function LeadsContent({ user }: { user: ClientUser }) {
             ? "CONTACTED"
             : json.lead.status
         );
+        if (json.lead.callbackAt) {
+          const dt = new Date(json.lead.callbackAt);
+          const local = new Date(dt.getTime() - dt.getTimezoneOffset() * 60000)
+            .toISOString()
+            .slice(0, 16);
+          setCallbackAtInput(local);
+        } else {
+          setCallbackAtInput("");
+        }
         setCallNotes("");
       } else {
         const json = await res.json().catch(() => ({}));
@@ -213,6 +239,13 @@ function LeadsContent({ user }: { user: ClientUser }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         status: callStatus,
+        ...(callStatus === "CALLBACK_SCHEDULED"
+          ? {
+              callbackAt: callbackAtInput
+                ? new Date(callbackAtInput).toISOString()
+                : null,
+            }
+          : {}),
         callNotes,
       }),
     });
@@ -404,6 +437,21 @@ function LeadsContent({ user }: { user: ClientUser }) {
           ))}
         </select>
 
+        <button
+          type="button"
+          onClick={() => {
+            setCallbacksDueOnly((v) => !v);
+            setPage(1);
+          }}
+          className={`rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition ${
+            callbacksDueOnly
+              ? "bg-purple-600 text-white"
+              : "border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100"
+          }`}
+        >
+          Callbacks Due
+        </button>
+
         {user.role === "ADMIN" && (
           <select
             value={agentFilter}
@@ -472,7 +520,14 @@ function LeadsContent({ user }: { user: ClientUser }) {
                   className="cursor-pointer transition hover:bg-indigo-50/40"
                 >
                   <td className="px-5 py-3.5">
-                    <div className="font-semibold text-slate-900">{lead.name}</div>
+                    <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                      <span>{lead.name}</span>
+                      {(lead.repeatLeadsCount ?? 0) > 0 && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Repeat ({lead.repeatLeadsCount})
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-slate-500">{lead.phone}</div>
                   </td>
                   <td className="px-4 py-3.5 text-xs text-slate-700">
@@ -510,6 +565,16 @@ function LeadsContent({ user }: { user: ClientUser }) {
                   </td>
                   <td className="px-4 py-3.5">
                     <LeadStatusBadge status={lead.status} />
+                    {lead.status === "CALLBACK_SCHEDULED" && lead.callbackAt && (
+                      <div className="mt-1 text-[10px] font-medium text-purple-700">
+                        {new Date(lead.callbackAt).toLocaleString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3.5">
                     {lead.order ? (
@@ -679,6 +744,40 @@ function LeadsContent({ user }: { user: ClientUser }) {
                     </div>
                   </div>
                 )}
+
+                {selectedLead.repeatHistory &&
+                  selectedLead.repeatHistory.length > 0 && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                      <div className="text-xs font-semibold tracking-wide text-amber-900 uppercase">
+                        Repeat Customer History ({selectedLead.repeatHistory.length})
+                      </div>
+                      <div className="mt-2 space-y-1.5 text-xs">
+                        {selectedLead.repeatHistory.map((rep) => (
+                          <div
+                            key={rep.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 px-2.5 py-1.5"
+                          >
+                            <div>
+                              <span className="font-semibold text-slate-800">
+                                {rep.name}
+                              </span>{" "}
+                              <span className="text-slate-500">
+                                ({new Date(rep.receivedAt).toLocaleDateString("en-GB")})
+                              </span>
+                              {rep.order && (
+                                <div className="text-[11px] text-emerald-700">
+                                  Order: {rep.order.productName} (₹
+                                  {rep.order.totalAmount.toLocaleString("en-IN")} •{" "}
+                                  {rep.order.status})
+                                </div>
+                              )}
+                            </div>
+                            <LeadStatusBadge status={rep.status} />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                 {/* Manager Reassignment */}
                 {(user.role === "ADMIN" || user.role === "TEAM_LEAD") && (
@@ -931,6 +1030,19 @@ function LeadsContent({ user }: { user: ClientUser }) {
                     <option value="NOT_INTERESTED">Not Interested</option>
                     <option value="WRONG_NUMBER">Wrong Number</option>
                   </select>
+                  {callStatus === "CALLBACK_SCHEDULED" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-purple-800">
+                        Callback Date &amp; Time (optional)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={callbackAtInput}
+                        onChange={(e) => setCallbackAtInput(e.target.value)}
+                        className="w-full rounded-lg border border-purple-200 bg-purple-50/40 px-3 py-2 text-sm outline-none focus:border-purple-500"
+                      />
+                    </div>
+                  )}
                   <p className="text-xs text-slate-500">
                     Wrong Number leads are removed from distributed lead and
                     conversion rate counts. Any available lead is reassigned

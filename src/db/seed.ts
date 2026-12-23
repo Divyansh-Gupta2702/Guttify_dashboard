@@ -54,13 +54,16 @@ CREATE TABLE IF NOT EXISTS "Lead" (
   "assignedAgentId" TEXT REFERENCES "User"("id") ON DELETE SET NULL,
   "assignedAt" TIMESTAMPTZ,
   "receivedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  "callbackAt" TIMESTAMPTZ,
   "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE "Lead" ADD COLUMN IF NOT EXISTS "disease" TEXT;
+ALTER TABLE "Lead" ADD COLUMN IF NOT EXISTS "callbackAt" TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS "Lead_status_idx" ON "Lead"("status");
 CREATE INDEX IF NOT EXISTS "Lead_assignedAgentId_idx" ON "Lead"("assignedAgentId");
 CREATE INDEX IF NOT EXISTS "Lead_receivedAt_idx" ON "Lead"("receivedAt");
+CREATE INDEX IF NOT EXISTS "Lead_callbackAt_idx" ON "Lead"("callbackAt");
 
 CREATE TABLE IF NOT EXISTS "CallLog" (
   "id" TEXT PRIMARY KEY,
@@ -122,6 +125,17 @@ CREATE TABLE IF NOT EXISTS "OrderItem" (
   "unitPrice" DOUBLE PRECISION NOT NULL,
   "lineTotal" DOUBLE PRECISION NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS "OrderLog" (
+  "id" TEXT PRIMARY KEY,
+  "orderId" TEXT NOT NULL REFERENCES "Order"("id") ON DELETE CASCADE,
+  "actorId" TEXT REFERENCES "User"("id") ON DELETE SET NULL,
+  "actorName" TEXT NOT NULL,
+  "action" TEXT NOT NULL,
+  "details" TEXT,
+  "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS "OrderLog_orderId_idx" ON "OrderLog"("orderId");
 
 CREATE TABLE IF NOT EXISTS "Product" (
   "id" TEXT PRIMARY KEY,

@@ -15,6 +15,7 @@ export async function GET(request: Request) {
   const search = searchParams.get("search")?.trim();
   const agentIdParam = searchParams.get("agentId");
   const hasOrderParam = searchParams.get("hasOrder");
+  const callbacksDue = searchParams.get("callbacksDue") === "true";
   const dateParam = searchParams.get("date");
   const page = Math.min(1000, Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1));
   const pageSize = Math.min(
@@ -42,6 +43,12 @@ export async function GET(request: Request) {
 
   if (hasOrderParam === "false") {
     conditions.push(`NOT EXISTS (SELECT 1 FROM "Order" o WHERE o."leadId" = l."id")`);
+  }
+
+  if (callbacksDue) {
+    conditions.push(
+      `l."status" = 'CALLBACK_SCHEDULED' AND l."callbackAt" IS NOT NULL AND l."callbackAt" <= (DATE_TRUNC('day', NOW()) + INTERVAL '1 day')`
+    );
   }
 
   if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
@@ -72,7 +79,15 @@ export async function GET(request: Request) {
               u."id" AS "agent_id", u."name" AS "agent_name", u."email" AS "agent_email",
               o."id" AS "order_id", o."status" AS "order_status", o."productName" AS "order_productName",
               o."quantity" AS "order_quantity", o."totalAmount" AS "order_totalAmount", o."trackingNumber" AS "order_trackingNumber",
-              COALESCE(clc."cnt", 0)::int AS "callLogsCount"
+              COALESCE(clc."cnt", 0)::int AS "callLogsCount",
+              CASE
+                WHEN LENGTH(REGEXP_REPLACE(l."phone", '\D', '', 'g')) >= 10 THEN (
+                  SELECT COUNT(*)::int FROM "Lead" l2
+                  WHERE l2."id" <> l."id"
+                    AND RIGHT(REGEXP_REPLACE(l2."phone", '\D', '', 'g'), 10) = RIGHT(REGEXP_REPLACE(l."phone", '\D', '', 'g'), 10)
+                )
+                ELSE 0
+              END AS "repeatLeadsCount"
        FROM "Lead" l
        LEFT JOIN "User" u ON u."id" = l."assignedAgentId"
        LEFT JOIN LATERAL (

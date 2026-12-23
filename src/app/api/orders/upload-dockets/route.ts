@@ -9,7 +9,7 @@ import {
   normalizeCourierPartner,
   type ConfirmedOrderCandidate,
 } from "@/lib/docket-upload";
-import { query, withTransaction } from "@/lib/db";
+import { generateId, query, withTransaction } from "@/lib/db";
 import { emitRealtimeEvent } from "@/lib/events";
 import { parseJsonBody } from "@/lib/http";
 
@@ -170,6 +170,18 @@ export async function POST(request: Request) {
           if (res.rows[0]?.wasConfirmed) {
             dispatchedTransitions += 1;
           }
+          await tx.query(
+            `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+             VALUES ($1, $2, $3, $4, 'DOCKET_UPLOADED', $5, $6)`,
+            [
+              generateId(),
+              item.orderId,
+              auth.user.userId,
+              auth.user.name,
+              `${rowCourier ?? defaultCourier} • AWB: ${item.docketId.trim()}`,
+              now,
+            ]
+          );
         }
       }
 

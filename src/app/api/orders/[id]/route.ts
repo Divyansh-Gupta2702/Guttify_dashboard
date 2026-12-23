@@ -5,7 +5,7 @@ import { SHIPMENT_STATUSES } from "@/lib/constants";
 import { handleOrderDispatched } from "@/lib/distribution";
 import { parseJsonBody } from "@/lib/http";
 import { emitRealtimeEvent } from "@/lib/events";
-import { type DbClient, pool, query, queryOne, withTransaction } from "@/lib/db";
+import { type DbClient, generateId, pool, query, queryOne, withTransaction } from "@/lib/db";
 import {
   isValidIndianPincodeFormat,
   validatePincodeWithShiprocket,
@@ -47,7 +47,11 @@ async function fetchOrderWithRelations(db: DbClient, orderId: string) {
             COALESCE(
               (SELECT json_agg(oi.*) FROM "OrderItem" oi WHERE oi."orderId" = o."id"),
               '[]'::json
-            ) AS "items"
+            ) AS "items",
+            COALESCE(
+              (SELECT json_agg(ol.* ORDER BY ol."createdAt" DESC) FROM "OrderLog" ol WHERE ol."orderId" = o."id"),
+              '[]'::json
+            ) AS "logs"
      FROM "Order" o
      LEFT JOIN "Lead" l ON l."id" = o."leadId"
      LEFT JOIN "User" a ON a."id" = o."agentId"
@@ -141,6 +145,11 @@ export async function PATCH(
        WHERE "id" = $4`,
       [auth.user.userId, now, managerNotes?.trim() || existing.managerNotes, id]
     );
+    await query(
+      `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+       VALUES ($1, $2, $3, $4, 'CONFIRMED', $5, $6)`,
+      [generateId(), id, auth.user.userId, auth.user.name, managerNotes?.trim() || null, now]
+    );
     const order = await fetchOrderWithRelations(pool, id);
     if (role === "CONFIRMATION_EXECUTIVE" && order) {
       delete order.trackingNumber;
@@ -205,6 +214,18 @@ export async function PATCH(
         validatedPincode,
         now,
         id,
+      ]
+    );
+    await query(
+      `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+       VALUES ($1, $2, $3, $4, 'ADDRESS_UPDATED', $5, $6)`,
+      [
+        generateId(),
+        id,
+        auth.user.userId,
+        auth.user.name,
+        [cleanAddress, shippingCity?.trim(), validatedPincode].filter(Boolean).join(", "),
+        now,
       ]
     );
     const order = await fetchOrderWithRelations(pool, id);
@@ -274,6 +295,20 @@ export async function PATCH(
             id,
           ]
         );
+        await tx.query(
+          `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+           VALUES ($1, $2, $3, $4, 'DISPATCHED', $5, $6)`,
+          [
+            generateId(),
+            id,
+            auth.user.userId,
+            auth.user.name,
+            [courierName.trim(), trackingNumber?.trim() ? `AWB: ${trackingNumber.trim()}` : null]
+              .filter(Boolean)
+              .join(" • "),
+            now,
+          ]
+        );
         const updated = await fetchOrderWithRelations(tx, id);
         const { assignedCount } = await handleOrderDispatched(tx);
         return { order: updated, assignedUnassignedCount: assignedCount };
@@ -332,6 +367,20 @@ export async function PATCH(
         id,
       ]
     );
+    await query(
+      `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+       VALUES ($1, $2, $3, $4, 'DISPATCH_UPDATED', $5, $6)`,
+      [
+        generateId(),
+        id,
+        auth.user.userId,
+        auth.user.name,
+        [courierName.trim(), trackingNumber?.trim() ? `AWB: ${trackingNumber.trim()}` : null]
+          .filter(Boolean)
+          .join(" • "),
+        now,
+      ]
+    );
     const order = await fetchOrderWithRelations(pool, id);
     emitRealtimeEvent("orders", "dispatch_updated");
     return NextResponse.json({ order });
@@ -379,6 +428,11 @@ export async function PATCH(
         id,
       ]
     );
+    await query(
+      `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+       VALUES ($1, $2, $3, $4, 'SHIPMENT_UPDATED', $5, $6)`,
+      [generateId(), id, auth.user.userId, auth.user.name, shipmentStatus, now]
+    );
     const order = await fetchOrderWithRelations(pool, id);
     emitRealtimeEvent("orders", "shipment_updated");
     return NextResponse.json({ order });
@@ -404,6 +458,11 @@ export async function PATCH(
        SET "status" = 'CANCELLED', "managerId" = $1, "managerNotes" = $2, "updatedAt" = NOW()
        WHERE "id" = $3`,
       [auth.user.userId, managerNotes?.trim() || existing.managerNotes, id]
+    );
+    await tx.query(
+      `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+       VALUES ($1, $2, $3, $4, 'CANCELLED', $5, NOW())`,
+      [generateId(), id, auth.user.userId, auth.user.name, managerNotes?.trim() || null]
     );
     const updated = await fetchOrderWithRelations(tx, id);
     const { assignedCount } = await handleOrderDispatched(tx);
