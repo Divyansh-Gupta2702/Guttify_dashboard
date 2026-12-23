@@ -108,6 +108,7 @@ export async function POST(request: Request) {
        FROM "Order" o
        JOIN "Lead" l ON l."id" = o."leadId"
        WHERE o."status" IN ('CONFIRMED', 'DISPATCHED')
+         AND (o."trackingNumber" IS NULL OR BTRIM(o."trackingNumber") = '')
        ORDER BY o."createdAt" DESC`
     );
 
@@ -142,7 +143,9 @@ export async function POST(request: Request) {
           `WITH prev AS (
              SELECT "id", "status", "courierName"
              FROM "Order"
-             WHERE "id" = $1 AND "status" IN ('CONFIRMED', 'DISPATCHED')
+             WHERE "id" = $1
+               AND "status" IN ('CONFIRMED', 'DISPATCHED')
+               AND ("trackingNumber" IS NULL OR BTRIM("trackingNumber") = '')
            )
            UPDATE "Order" o
            SET "status" = 'DISPATCHED',

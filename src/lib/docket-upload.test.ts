@@ -178,4 +178,37 @@ describe("docket-upload helpers", () => {
     expect(results[1].status).toBe("MATCHED");
     expect(results[1].matchedOrder?.id).toBe("ord-amit");
   });
+
+  it("ignores orders that already have an existing docket/tracking number", () => {
+    const candidates: ConfirmedOrderCandidate[] = [
+      {
+        id: "ord-already-has-docket",
+        leadName: "Rahul Sharma",
+        leadPhone: "9811122233",
+        productName: "Product A",
+        totalAmount: 999,
+        status: "DISPATCHED",
+        createdAt: "2026-12-15T10:00:00Z",
+        existingTrackingNumber: "AWB-OLD-123",
+      },
+      {
+        id: "ord-needs-docket",
+        leadName: "Rahul Sharma",
+        leadPhone: "9811122233",
+        productName: "Product B",
+        totalAmount: 1199,
+        status: "CONFIRMED",
+        createdAt: "2026-12-16T10:00:00Z",
+        existingTrackingNumber: null,
+      },
+    ];
+
+    const { rows } = extractDocketRows([
+      { "Dockit ID": "DCK-NEW-456", Name: "Rahul Sharma", "Phone No.": "9811122233" },
+    ]);
+
+    const results = matchDocketRows(rows, candidates);
+    expect(results[0].status).toBe("MATCHED");
+    expect(results[0].matchedOrder?.id).toBe("ord-needs-docket");
+  });
 });

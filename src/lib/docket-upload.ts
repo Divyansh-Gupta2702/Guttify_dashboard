@@ -287,6 +287,7 @@ export function matchDocketRows(
   const byName = new Map<string, ConfirmedOrderCandidate[]>();
 
   for (const order of candidates) {
+    if (order.existingTrackingNumber?.trim()) continue;
     byId.set(order.id, order);
     const normPhone = normalizePhoneLast10(order.leadPhone);
     if (normPhone) {
