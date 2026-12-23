@@ -313,9 +313,12 @@ export function PlaceOrderForm({
       return;
     }
 
-    const parsedToken = tokenAmount.trim()
-      ? Math.max(0, Number(tokenAmount) || 0)
-      : 0;
+    const parsedToken =
+      paymentMethod === "PREPAID"
+        ? 0
+        : tokenAmount.trim()
+          ? Math.max(0, Number(tokenAmount) || 0)
+          : 0;
     if (!addressOnly && parsedToken > total) {
       setFormError("Token money cannot exceed the final order amount.");
       return;
@@ -599,7 +602,12 @@ export function PlaceOrderForm({
               <button
                 key={opt.value}
                 type="button"
-                onClick={() => setPaymentMethod(opt.value)}
+                onClick={() => {
+                  setPaymentMethod(opt.value);
+                  if (opt.value === "PREPAID") {
+                    setTokenAmount("");
+                  }
+                }}
                 className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
                   active
                     ? "border-indigo-600 bg-indigo-50 text-indigo-800"
@@ -612,34 +620,36 @@ export function PlaceOrderForm({
           })}
         </div>
       </div>
-      <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-700">
-          Token Money / Advance Paid (₹) (optional)
-        </label>
-        <input
-          type="number"
-          min={0}
-          step="0.01"
-          value={tokenAmount}
-          onChange={(e) => setTokenAmount(e.target.value)}
-          placeholder="0 (if no advance paid)"
-          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
-        />
-        {Number(tokenAmount) > 0 && Number(effectiveTotal) > 0 && (
-          <div className="mt-1 text-[11px] font-medium text-indigo-700">
-            Prepaid (Token): ₹
-            {Math.min(
-              Number(effectiveTotal),
-              Math.max(0, Number(tokenAmount) || 0)
-            ).toLocaleString("en-IN")}{" "}
-            • Remaining COD: ₹
-            {Math.max(
-              0,
-              Number(effectiveTotal) - (Number(tokenAmount) || 0)
-            ).toLocaleString("en-IN")}
-          </div>
-        )}
-      </div>
+      {paymentMethod === "COD" && (
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-700">
+            Token Money / Advance Paid (₹) (optional)
+          </label>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={tokenAmount}
+            onChange={(e) => setTokenAmount(e.target.value)}
+            placeholder="0 (if no advance paid)"
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+          />
+          {Number(tokenAmount) > 0 && Number(effectiveTotal) > 0 && (
+            <div className="mt-1 text-[11px] font-medium text-indigo-700">
+              Prepaid (Token): ₹
+              {Math.min(
+                Number(effectiveTotal),
+                Math.max(0, Number(tokenAmount) || 0)
+              ).toLocaleString("en-IN")}{" "}
+              • Remaining COD: ₹
+              {Math.max(
+                0,
+                Number(effectiveTotal) - (Number(tokenAmount) || 0)
+              ).toLocaleString("en-IN")}
+            </div>
+          )}
+        </div>
+      )}
         </>
       )}
 

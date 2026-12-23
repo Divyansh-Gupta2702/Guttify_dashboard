@@ -463,7 +463,10 @@ export async function PATCH(
         const orderAgentId = existing.assignedAgentId ?? auth.user.userId;
         const isReorder = targetOrder?.status === "CANCELLED";
         const paymentMethod = order.paymentMethod === "PREPAID" ? "PREPAID" : "COD";
-        const tokenAmount = Number((order.tokenAmount ?? 0).toFixed(2));
+        const tokenAmount =
+          paymentMethod === "PREPAID"
+            ? 0
+            : Number((order.tokenAmount ?? 0).toFixed(2));
         if (tokenAmount > finalAmount) {
           throw new Error("Token money cannot exceed the final order amount.");
         }
