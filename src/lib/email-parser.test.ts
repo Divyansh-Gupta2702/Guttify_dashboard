@@ -147,6 +147,50 @@ View this lead in Privyr to easily contact, manage, and follow up with them.
     });
   });
 
+  it("splits concatenated inline Privyr fields and decodes hex HTML entities", () => {
+    const concatenated = `
+      You've been assigned a new lead from Facebook
+      Facebook Lead via LifeChart Ayurveda
+      Campaign: New ad - AyurvedaAdset: New Leads ad setAd: New Leads ad – oct&#x27;26City: DelhiFull Name: Dheeraj JhaPhone Number: +919999963936
+    `;
+
+    const parsed = parseMetaLeadEmail(
+      concatenated,
+      "Fwd: Assigned Lead: Dheeraj Jha 🌟"
+    );
+    expect(parsed).toEqual({
+      name: "Dheeraj Jha",
+      phone: "+919999963936",
+      email: undefined,
+      campaignName: "New ad - Ayurveda",
+      formName: "New Leads ad set",
+      city: "Delhi",
+      disease: undefined,
+      notes: undefined,
+    });
+  });
+
+  it("splits concatenated bilingual Hindi/English lead fields", () => {
+    const concatenatedHindi = `
+      Campaign: Dec 3026 with form – CopyAdset: New Leads ad setAd: New Leads adफ़ोन नंबर (Mobile Number): 9209418335रोगी का नाम (Name): Sunita Nitish Sharmaशहर (City): वरणगावसमस्या (Problem): acidity kab Anna pachan
+    `;
+
+    const parsed = parseMetaLeadEmail(
+      concatenatedHindi,
+      "Fwd: Assigned Lead: 9209418335 🌟"
+    );
+    expect(parsed).toEqual({
+      name: "Sunita Nitish Sharma",
+      phone: "9209418335",
+      email: undefined,
+      campaignName: "Dec 3026 with form – Copy",
+      formName: "New Leads ad set",
+      city: "वरणगाव",
+      disease: "acidity kab Anna pachan",
+      notes: undefined,
+    });
+  });
+
   it("returns null when neither name nor phone can be found", () => {
     expect(parseMetaLeadEmail("Weekly newsletter update without contact info")).toBeNull();
   });

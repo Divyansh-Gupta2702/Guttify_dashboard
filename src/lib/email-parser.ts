@@ -14,9 +14,67 @@ const ENTITY_MAP: Record<string, string> = {
   "&lt;": "<",
   "&gt;": ">",
   "&quot;": '"',
+  "&apos;": "'",
   "&#39;": "'",
   "&nbsp;": " ",
+  "&ndash;": "–",
+  "&mdash;": "—",
+  "&lsquo;": "'",
+  "&rsquo;": "'",
+  "&ldquo;": '"',
+  "&rdquo;": '"',
 };
+
+function decodeHtmlEntities(input: string): string {
+  return input.replace(
+    /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|ndash|mdash|lsquo|rsquo|ldquo|rdquo);/gi,
+    (match, body: string) => {
+      const lower = match.toLowerCase();
+      if (ENTITY_MAP[lower]) {
+        return ENTITY_MAP[lower];
+      }
+      if (body.startsWith("#x") || body.startsWith("#X")) {
+        const cp = Number.parseInt(body.slice(2), 16);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : match;
+      }
+      if (body.startsWith("#")) {
+        const cp = Number.parseInt(body.slice(1), 10);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : match;
+      }
+      return " ";
+    }
+  );
+}
+
+/**
+ * Splits concatenated inline key-value lead fields (e.g. "Campaign: XAdset: YCity: Z")
+ * onto separate lines so each field is extracted independently.
+ */
+function splitInlineLeadFields(line: string): string[] {
+  const inlineLabelPattern =
+    /(?:^|(?<=[\s\p{Ll}\p{Lo}\p{M}\p{N}\p{P}]))((?:Full Name|Lead Name|Customer Name|Patient Name|Phone Number|Mobile Number|Whatsapp Number|Contact Number|Email Address|Campaign Name|Form Name|Lead Form|Ad Set|Adset|Ad Name|Health Issue|Health Problem|Medical Issue|Symptoms|Symptom|Problem|Disease|Ailment|Campaign|Whatsapp|Contact|Location|Address|Comments|Requirement|Inquiry|Message|Notes|Email|E-mail|Phone|Mobile|City|State|Form|Name|फ़ोन नंबर|फोन नंबर|मोबाइल नंबर|मोबाइल|रोगी का नाम|नाम|शहर|समस्या|रोग|बीमारी|तकलीफ)(?:\s*\([^)\n]{1,40}\))?\s*:(?!\/\/))/giu;
+
+  // Match case-sensitive "Ad:" separately so words like "Lead:" or "Bad:" are never split.
+  const inlineAdPattern =
+    /(?:^|(?<=[\s\p{Ll}\p{Lo}\p{M}\p{N}\p{P}]))(Ad\s*:(?!\/\/))/gu;
+
+  const withBreaks = line
+    .replace(inlineLabelPattern, (match, label: string, offset: number) =>
+      offset > 0 ? `\n${label}` : match
+    )
+    .replace(inlineAdPattern, (match, label: string, offset: number) =>
+      offset > 0 ? `\n${label}` : match
+    );
+
+  return withBreaks
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
 
 /**
  * Converts HTML email content into clean normalized lines for key-value extraction.
@@ -29,14 +87,12 @@ export function htmlToPlainText(input: string): string {
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
+    .replace(/<\/(p|div|tr|li|h[1-6]|section|blockquote|table)>/gi, "\n")
     .replace(/<\/td>\s*<td[^>]*>/gi, ": ")
     .replace(/<\/th>\s*<td[^>]*>/gi, ": ")
     .replace(/<[^>]+>/g, " ");
 
-  text = text.replace(/&(amp|lt|gt|quot|#39|nbsp);/gi, (m) => {
-    return ENTITY_MAP[m.toLowerCase()] ?? " ";
-  });
+  text = decodeHtmlEntities(text);
 
   return text
     .split(/\r?\n/)
@@ -67,13 +123,13 @@ export function parseMetaLeadEmail(
 ): ParsedLead | null {
   const plain = /<[a-z][\s\S]*>/i.test(rawBody)
     ? htmlToPlainText(rawBody)
-    : rawBody
+    : decodeHtmlEntities(rawBody)
         .split(/\r?\n/)
         .map((line) => line.replace(/\s+/g, " ").trim())
         .filter(Boolean)
         .join("\n");
 
-  const combinedLines = plain.split("\n");
+  const combinedLines = plain.split("\n").flatMap(splitInlineLeadFields);
   const fields: Record<string, string> = {};
 
   for (const line of combinedLines) {
@@ -91,7 +147,18 @@ export function parseMetaLeadEmail(
   const pickField = (candidates: string[]): string | undefined => {
     for (const candidate of candidates) {
       for (const [k, v] of Object.entries(fields)) {
-        if (k === candidate || k.includes(candidate)) {
+        if (k === candidate) {
+          return v;
+        }
+      }
+    }
+    for (const candidate of candidates) {
+      for (const [k, v] of Object.entries(fields)) {
+        // Avoid matching "रोग" inside "रोगी का नाम" (patient name)
+        if (candidate === "रोग" && k.includes("रोगी")) {
+          continue;
+        }
+        if (k.includes(candidate)) {
           return v;
         }
       }
@@ -177,7 +244,9 @@ export function parseMetaLeadEmail(
       /(?:new|assigned)\s+lead\s*[:\-]\s*([^|\-–\n]+)/i
     );
     if (subjMatch) {
-      name = subjMatch[1].trim();
+      name = subjMatch[1]
+        .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]+$/gu, "")
+        .trim();
     }
   }
 
