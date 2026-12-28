@@ -349,12 +349,20 @@ export async function PATCH(
       const updated = updatedRes.rows[0];
 
       if (parsed.data.reassignOpenLeadsTo !== undefined) {
+        const targetAgentId = parsed.data.reassignOpenLeadsTo;
         await tx.query(
           `UPDATE "Lead"
-           SET "assignedAgentId" = $1, "updatedAt" = NOW()
+           SET "assignedAgentId" = $1,
+               "assignedAt" = CASE WHEN $1::text IS NULL THEN NULL ELSE NOW() END,
+               "status" = CASE
+                 WHEN $1::text IS NULL AND "status" = 'ASSIGNED' THEN 'NEW'
+                 WHEN $1::text IS NOT NULL AND "status" = 'NEW' THEN 'ASSIGNED'
+                 ELSE "status"
+               END,
+               "updatedAt" = NOW()
            WHERE "assignedAgentId" = $2
              AND "status" NOT IN ('ORDER_SUBMITTED', 'NOT_INTERESTED', 'WRONG_NUMBER')`,
-          [parsed.data.reassignOpenLeadsTo, id]
+          [targetAgentId, id]
         );
       }
 

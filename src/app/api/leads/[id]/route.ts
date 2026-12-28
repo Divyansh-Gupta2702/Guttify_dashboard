@@ -381,6 +381,8 @@ export async function PATCH(
         updateData.assignedAt = assignedAgentId ? new Date() : null;
         if (assignedAgentId && existing.status === "NEW" && !status) {
           updateData.status = "ASSIGNED";
+        } else if (!assignedAgentId && existing.status === "ASSIGNED" && !status) {
+          updateData.status = "NEW";
         }
       }
 
