@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { USER_ROLE_LABELS, type UserRole } from "@/lib/constants";
+import { CallbackReminderWatcher } from "./CallbackReminderWatcher";
 
 export interface ClientUser {
   userId: string;
@@ -286,6 +287,7 @@ export function AppShell({
           {children(user)}
         </div>
       </main>
+      <CallbackReminderWatcher user={user} />
     </div>
   );
 }

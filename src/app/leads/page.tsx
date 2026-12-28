@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell, ClientUser } from "@/components/AppShell";
+import { CallbackDateTimePicker } from "@/components/CallbackDateTimePicker";
 import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import { PlaceOrderForm, PlaceOrderPayload } from "@/components/PlaceOrderForm";
 import { LeadStatusBadge, OrderStatusBadge } from "@/components/StatusBadge";
@@ -229,9 +230,37 @@ function LeadsContent({ user }: { user: ClientUser }) {
     }
   }
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const openId = params.get("openLead");
+    if (openId) {
+      void openLead(openId);
+    }
+
+    const handleOpenLeadEvent = (e: Event) => {
+      const custom = e as CustomEvent<{ leadId?: string }>;
+      if (custom.detail?.leadId) {
+        void openLead(custom.detail.leadId);
+      }
+    };
+    window.addEventListener("guttify:open-lead", handleOpenLeadEvent);
+    return () => {
+      window.removeEventListener("guttify:open-lead", handleOpenLeadEvent);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function handleUpdateCallStatus(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedLead) return;
+    if (
+      callStatus === "CALLBACK_SCHEDULED" &&
+      callbackAtInput &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "default"
+    ) {
+      void Notification.requestPermission().catch(() => {});
+    }
     setDrawerError(null);
     setSavingCall(true);
     const res = await fetch(`/api/leads/${selectedLead.id}`, {
@@ -572,6 +601,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
                           month: "short",
                           hour: "2-digit",
                           minute: "2-digit",
+                          hour12: true,
                         })}
                       </div>
                     )}
@@ -1035,11 +1065,9 @@ function LeadsContent({ user }: { user: ClientUser }) {
                       <label className="mb-1 block text-xs font-semibold text-purple-800">
                         Callback Date &amp; Time (optional)
                       </label>
-                      <input
-                        type="datetime-local"
+                      <CallbackDateTimePicker
                         value={callbackAtInput}
-                        onChange={(e) => setCallbackAtInput(e.target.value)}
-                        className="w-full rounded-lg border border-purple-200 bg-purple-50/40 px-3 py-2 text-sm outline-none focus:border-purple-500"
+                        onChange={setCallbackAtInput}
                       />
                     </div>
                   )}
