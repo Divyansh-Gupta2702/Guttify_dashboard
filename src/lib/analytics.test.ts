@@ -29,6 +29,12 @@ describe("getDashboardAnalytics", () => {
       })
       .mockResolvedValueOnce({
         rows: [
+          { agentId: "ag1", activeLeadsCount: 2 },
+          { agentId: "ag2", activeLeadsCount: 1 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [
           {
             id: "o1",
             agentId: "ag1",
@@ -142,5 +148,60 @@ describe("getDashboardAnalytics", () => {
       dailyTargetAmount: 3000,
       dailyTargetHit: true,
     });
+  });
+
+  it("keeps activeLeadsCount independent of the date filter", async () => {
+    mockQuery.mockReset();
+    const from = new Date("2026-12-28T00:00:00Z");
+    const to = new Date("2026-12-28T23:59:59Z");
+
+    mockQuery
+      // 1. Filtered leadsRes (e.g. only 1 lead received today)
+      .mockResolvedValueOnce({
+        rows: [
+          { id: "l-today", status: "ASSIGNED", assignedAgentId: "ag1", receivedAt: from, orderStatus: null },
+        ],
+      })
+      // 2. Unfiltered activeLeadsRes (e.g. 6 active leads currently assigned overall)
+      .mockResolvedValueOnce({
+        rows: [
+          { agentId: "ag1", activeLeadsCount: 6 },
+        ],
+      })
+      // 3-5. ordersRes, todayDispatchedRes, weekDispatchedRes
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      // 6. monthDispatchedRes
+      .mockResolvedValueOnce({ rows: [] })
+      // 7. agentsRes
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: "ag1",
+            name: "Riya",
+            email: "riya@example.com",
+            registeredIp: null,
+            isActive: true,
+            leadsAllowed: 10,
+            dailyTargetAmount: 2000,
+          },
+        ],
+      })
+      // 8-10. syncLogsRes, trendLeadsRes, trendOrdersRes
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+
+    const result = await getDashboardAnalytics({ from, to });
+
+    // Verify the activeLeadsRes query (2nd call) has no date filter
+    const activeLeadsCall = mockQuery.mock.calls[1];
+    expect(activeLeadsCall[0]).not.toContain("receivedAt");
+    expect(activeLeadsCall[1]).toBeUndefined();
+
+    const riya = result.agentMetrics.find((a) => a.agentId === "ag1");
+    expect(riya?.leadsDistributed).toBe(1);
+    expect(riya?.activeLeadsCount).toBe(6);
   });
 });

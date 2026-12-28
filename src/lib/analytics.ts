@@ -167,7 +167,7 @@ export async function getDashboardAnalytics(
     now.getDate() - 6
   );
 
-  const [leadsRes, ordersRes, todayDispatchedRes, weekDispatchedRes, monthDispatchedRes, agentsRes, syncLogsRes, trendLeadsRes, trendOrdersRes] =
+  const [leadsRes, activeLeadsRes, ordersRes, todayDispatchedRes, weekDispatchedRes, monthDispatchedRes, agentsRes, syncLogsRes, trendLeadsRes, trendOrdersRes] =
     await Promise.all([
       query<{
         id: string;
@@ -184,6 +184,23 @@ export async function getDashboardAnalytics(
          ) o ON true
          ${leadWhereSql}`,
         leadParams
+      ),
+      // Always compute each agent's current active leads distributed (excluding WRONG_NUMBER
+      // and DISPATCHED orders) independently of the selected dashboard time period.
+      query<{
+        agentId: string;
+        activeLeadsCount: number;
+      }>(
+        `SELECT l."assignedAgentId" AS "agentId", COUNT(*)::int AS "activeLeadsCount"
+         FROM "Lead" l
+         LEFT JOIN LATERAL (
+           SELECT "status" FROM "Order" WHERE "leadId" = l."id"
+           ORDER BY "createdAt" DESC LIMIT 1
+         ) o ON true
+         WHERE l."assignedAgentId" IS NOT NULL
+           AND l."status" <> 'WRONG_NUMBER'
+           AND (o."status" IS NULL OR o."status" <> 'DISPATCHED')
+         GROUP BY l."assignedAgentId"`
       ),
       query<{
         id: string;
@@ -323,13 +340,16 @@ export async function getDashboardAnalytics(
   let wrongNumberLeads = 0;
 
   const statusMap = new Map<string, number>();
+  const agentActiveLeadsMap = new Map<string, number>();
+  for (const row of activeLeadsRes?.rows ?? []) {
+    agentActiveLeadsMap.set(row.agentId, row.activeLeadsCount);
+  }
+
   const agentLeadStats = new Map<
     string,
     {
       distributed: number;
       contacted: number;
-      activeFromOrderRelation: number;
-      hasOrderRelation: boolean;
     }
   >();
 
@@ -398,20 +418,12 @@ export async function getDashboardAnalytics(
         stats = {
           distributed: 0,
           contacted: 0,
-          activeFromOrderRelation: 0,
-          hasOrderRelation: false,
         };
         agentLeadStats.set(lead.assignedAgentId, stats);
       }
       stats.distributed += 1;
       if (!["NEW", "ASSIGNED"].includes(lead.status)) {
         stats.contacted += 1;
-      }
-      if (lead.order !== undefined) {
-        stats.hasOrderRelation = true;
-        if (lead.order?.status !== "DISPATCHED") {
-          stats.activeFromOrderRelation += 1;
-        }
       }
     } else {
       unassignedLeads += 1;
@@ -536,9 +548,7 @@ export async function getDashboardAnalytics(
     const ordersSubmitted = oStats?.submitted ?? 0;
     const confirmedCount = oStats?.confirmedOrDispatched ?? 0;
     const agentDispatchedCount = oStats?.dispatched ?? 0;
-    const activeLeadsCount = lStats?.hasOrderRelation
-      ? lStats.activeFromOrderRelation
-      : Math.max(0, leadsDistributed - agentDispatchedCount);
+    const activeLeadsCount = agentActiveLeadsMap.get(agent.id) ?? 0;
     const agentRevenue = oStats?.revenue ?? 0;
 
     const agentDailyInTransit = agentDailyInTransitMap.get(agent.id) ?? 0;

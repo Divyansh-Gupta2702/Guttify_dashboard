@@ -382,11 +382,6 @@ function DashboardContent({ user }: { user: ClientUser }) {
                       {" "}
                       / {agent.leadsAllowed === null ? "No limit" : agent.leadsAllowed}
                     </span>
-                    {agent.activeLeadsCount !== agent.leadsDistributed && (
-                      <div className="text-[11px] font-normal text-slate-400">
-                        {agent.leadsDistributed} total
-                      </div>
-                    )}
                   </td>
                   <td className="px-4 py-3.5 text-right text-slate-600">
                     {agent.leadsContacted}
