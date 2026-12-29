@@ -50,6 +50,7 @@ const orderActionSchema = z.object({
   totalAmount: z.number().positive().max(10_000_000).optional(),
   paymentMethod: z.enum(["COD", "PREPAID"]).optional(),
   tokenAmount: z.number().min(0).max(10_000_000).optional(),
+  orderSource: z.string().trim().max(80).optional(),
   shippingAddress: z.string().trim().min(2).max(500).optional(),
   shippingArea: z.string().trim().max(120).optional(),
   shippingCity: z.string().trim().max(120).optional(),
@@ -96,6 +97,9 @@ export async function PATCH(
   await query(
     `ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "confirmationRemarks" TEXT`
   );
+  await query(
+    `ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "orderSource" TEXT`
+  );
 
   const { id } = await context.params;
   const existing = await queryOne<{
@@ -136,6 +140,7 @@ export async function PATCH(
     items,
     paymentMethod,
     tokenAmount,
+    orderSource,
     shippingAddress,
     shippingArea,
     shippingCity,
@@ -320,8 +325,9 @@ export async function PATCH(
              "shippingPincode" = $8,
              "paymentMethod" = $9,
              "tokenAmount" = $10,
-             "updatedAt" = $11
-         WHERE "id" = $12`,
+             "orderSource" = COALESCE($11, "orderSource"),
+             "updatedAt" = $12
+         WHERE "id" = $13`,
         [
           summaryProductName,
           totalQuantity,
@@ -333,6 +339,7 @@ export async function PATCH(
           validatedPincode,
           nextPaymentMethod,
           nextTokenAmount,
+          orderSource?.trim() || null,
           now,
           id,
         ]

@@ -12,7 +12,6 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const status = searchParams.get("status");
-  const source = searchParams.get("source");
   const search = searchParams.get("search")?.trim();
   const agentIdParam = searchParams.get("agentId");
   const hasOrderParam = searchParams.get("hasOrder");
@@ -40,11 +39,6 @@ export async function GET(request: Request) {
   if (status && status !== "ALL") {
     params.push(status);
     conditions.push(`l."status" = $${params.length}`);
-  }
-
-  if (source && source !== "ALL") {
-    params.push(source);
-    conditions.push(`l."source" = $${params.length}`);
   }
 
   if (hasOrderParam === "false") {
@@ -163,7 +157,6 @@ const createLeadSchema = z.object({
   name: z.string().trim().min(1).max(120),
   phone: z.string().trim().regex(/^\d{10}$/, "Phone number must be 10 digits."),
   email: z.string().trim().email().max(254).optional().or(z.literal("")),
-  source: z.string().trim().max(80).optional(),
   campaignName: z.string().trim().max(200).optional(),
   formName: z.string().trim().max(200).optional(),
   city: z.string().trim().max(120).optional(),
@@ -192,10 +185,9 @@ export async function POST(request: Request) {
       `INSERT INTO "Lead" (
          "id", "source", "name", "phone", "email", "campaignName",
          "formName", "city", "disease", "notes", "status", "receivedAt", "createdAt", "updatedAt"
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'NEW', NOW(), NOW(), NOW())`,
+       ) VALUES ($1, 'MANUAL', $2, $3, $4, $5, $6, $7, $8, $9, 'NEW', NOW(), NOW(), NOW())`,
       [
         leadId,
-        parsed.data.source?.trim() || "MANUAL",
         parsed.data.name.trim(),
         parsed.data.phone.trim(),
         parsed.data.email ? parsed.data.email.trim() : null,

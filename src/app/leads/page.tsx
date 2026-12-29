@@ -19,7 +19,7 @@ import { CallbackDateTimePicker } from "@/components/CallbackDateTimePicker";
 import { useRealtimeEvents } from "@/lib/use-realtime-events";
 import { PlaceOrderForm, PlaceOrderPayload } from "@/components/PlaceOrderForm";
 import { LeadStatusBadge, OrderStatusBadge } from "@/components/StatusBadge";
-import { LEAD_SOURCES, LEAD_STATUS_LABELS, LEAD_STATUSES } from "@/lib/constants";
+import { LEAD_STATUS_LABELS, LEAD_STATUSES } from "@/lib/constants";
 
 interface AgentSummary {
   id: string;
@@ -90,6 +90,7 @@ interface LeadDetail extends LeadListItem {
     shippingPincode?: string | null;
     paymentMethod?: string | null;
     tokenAmount?: number | null;
+    orderSource?: string | null;
     courierName: string | null;
     trackingNumber?: string | null;
     items?: Array<{
@@ -108,7 +109,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [sourceFilter, setSourceFilter] = useState("ALL");
   const [callbacksDueOnly, setCallbacksDueOnly] = useState(false);
   const [agentFilter, setAgentFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
@@ -122,7 +122,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
 
   // Call update form
   const [callStatus, setCallStatus] = useState("CONTACTED");
-  const [leadSource, setLeadSource] = useState("");
   const [callbackAtInput, setCallbackAtInput] = useState("");
   const [callNotes, setCallNotes] = useState("");
   const [savingCall, setSavingCall] = useState(false);
@@ -141,7 +140,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const [newCity, setNewCity] = useState("");
   const [newDisease, setNewDisease] = useState("");
   const [newCampaign, setNewCampaign] = useState("");
-  const [newSource, setNewSource] = useState<string>("Incoming");
   const [toast, setToast] = useState<string | null>(null);
 
   // Manual order modal (for agents including paused agents)
@@ -150,7 +148,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const [manualLeadPhone, setManualLeadPhone] = useState("");
   const [manualLeadEmail, setManualLeadEmail] = useState("");
   const [manualLeadDisease, setManualLeadDisease] = useState("");
-  const [manualLeadSource, setManualLeadSource] = useState<string>("Incoming");
   const [manualOrderError, setManualOrderError] = useState<string | null>(null);
   const [submittingManualOrder, setSubmittingManualOrder] = useState(false);
 
@@ -161,7 +158,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
       params.set("page", String(page));
       params.set("pageSize", "50");
       if (statusFilter !== "ALL") params.set("status", statusFilter);
-      if (sourceFilter !== "ALL") params.set("source", sourceFilter);
       if (callbacksDueOnly) params.set("callbacksDue", "true");
       if (agentFilter) params.set("agentId", agentFilter);
       if (dateFilter) params.set("date", dateFilter);
@@ -176,7 +172,7 @@ function LeadsContent({ user }: { user: ClientUser }) {
       }
       if (!silent) setLoading(false);
     },
-    [statusFilter, sourceFilter, callbacksDueOnly, agentFilter, dateFilter, search, page]
+    [statusFilter, callbacksDueOnly, agentFilter, dateFilter, search, page]
   );
 
   useEffect(() => {
@@ -225,7 +221,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
             ? "CONTACTED"
             : json.lead.status
         );
-        setLeadSource(json.lead.source || "");
         if (json.lead.callbackAt) {
           const dt = new Date(json.lead.callbackAt);
           const local = new Date(dt.getTime() - dt.getTimezoneOffset() * 60000)
@@ -279,7 +274,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
             phone: manualLeadPhone.trim(),
             email: manualLeadEmail.trim(),
             disease: manualLeadDisease.trim(),
-            source: manualLeadSource,
           },
           order: payload,
         }),
@@ -328,7 +322,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         status: callStatus,
-        ...(leadSource ? { source: leadSource } : {}),
         ...(callStatus === "CALLBACK_SCHEDULED"
           ? {
               callbackAt: callbackAtInput
@@ -366,7 +359,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         status: "ORDER_SUBMITTED",
-        ...(leadSource ? { source: leadSource } : {}),
         callNotes:
           callNotes ||
           `${
@@ -444,7 +436,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
         city: newCity,
         disease: newDisease,
         campaignName: newCampaign,
-        source: newSource,
       }),
     });
     if (res.ok) {
@@ -455,7 +446,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
       setNewCity("");
       setNewDisease("");
       setNewCampaign("");
-      setNewSource("Incoming");
       setToast("Lead created and auto-assigned via Round-Robin.");
       await loadLeads();
     } else {
@@ -484,7 +474,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
             phone: manualLeadPhone.trim(),
             email: manualLeadEmail.trim(),
             disease: manualLeadDisease.trim(),
-            source: manualLeadSource,
           },
           order: payload,
         }),
@@ -593,25 +582,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
             </option>
           ))}
         </select>
-
-        {(user.role === "AGENT" || user.role === "ADMIN") && (
-          <select
-            value={sourceFilter}
-            onChange={(e) => {
-              setSourceFilter(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Source filter"
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-indigo-500"
-          >
-            <option value="ALL">All Sources</option>
-            {LEAD_SOURCES.map((src) => (
-              <option key={src} value={src}>
-                {src}
-              </option>
-            ))}
-          </select>
-        )}
 
         <button
           type="button"
@@ -1063,6 +1033,8 @@ function LeadsContent({ user }: { user: ClientUser }) {
                                 : "COD",
                             tokenAmount:
                               Number(selectedLead.order.tokenAmount) || 0,
+                            orderSource:
+                              selectedLead.order.orderSource ?? undefined,
                           }}
                         />
                       </div>
@@ -1114,6 +1086,8 @@ function LeadsContent({ user }: { user: ClientUser }) {
                                 : "COD",
                             tokenAmount:
                               Number(selectedLead.order.tokenAmount) || 0,
+                            orderSource:
+                              selectedLead.order.orderSource ?? undefined,
                           }}
                         />
                       </div>
@@ -1196,29 +1170,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
                   <div className="text-xs font-bold tracking-wide text-slate-700 uppercase">
                     Update Call Status
                   </div>
-                  {(user.role === "AGENT" || user.role === "ADMIN") && (
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-600">
-                        Source
-                      </label>
-                      <select
-                        value={leadSource}
-                        onChange={(e) => setLeadSource(e.target.value)}
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-                      >
-                        <option value="">
-                          {selectedLead.source
-                            ? `Keep (${selectedLead.source})`
-                            : "Select Source"}
-                        </option>
-                        {LEAD_SOURCES.map((src) => (
-                          <option key={src} value={src}>
-                            {src}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
                   <select
                     value={callStatus}
                     onChange={(e) => setCallStatus(e.target.value)}
@@ -1397,22 +1348,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
               placeholder="Disease / Problem (optional)"
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
             />
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Source
-              </label>
-              <select
-                value={newSource}
-                onChange={(e) => setNewSource(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
-              >
-                {LEAD_SOURCES.map((src) => (
-                  <option key={src} value={src}>
-                    {src}
-                  </option>
-                ))}
-              </select>
-            </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1504,24 +1439,6 @@ function LeadsContent({ user }: { user: ClientUser }) {
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
                 />
               </div>
-              {(user.role === "AGENT" || user.role === "ADMIN") && (
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">
-                    Source
-                  </label>
-                  <select
-                    value={manualLeadSource}
-                    onChange={(e) => setManualLeadSource(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
-                  >
-                    {LEAD_SOURCES.map((src) => (
-                      <option key={src} value={src}>
-                        {src}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
             </div>
 
             <PlaceOrderForm

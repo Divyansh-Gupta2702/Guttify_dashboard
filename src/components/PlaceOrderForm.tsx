@@ -14,6 +14,7 @@ import {
   searchIndianCities,
   searchIndianStates,
 } from "@/lib/india-locations";
+import { LEAD_SOURCES } from "@/lib/constants";
 
 export interface CatalogProduct {
   id: string;
@@ -38,6 +39,7 @@ export interface PlaceOrderPayload {
   shippingPincode?: string;
   paymentMethod?: "COD" | "PREPAID";
   tokenAmount?: number;
+  orderSource?: string;
 }
 
 interface LineRow {
@@ -118,6 +120,9 @@ export function PlaceOrderForm({
     initialValue?.tokenAmount && initialValue.tokenAmount > 0
       ? String(initialValue.tokenAmount)
       : ""
+  );
+  const [orderSource, setOrderSource] = useState<string>(
+    initialValue?.orderSource || "Incoming"
   );
   const [pinStatus, setPinStatus] = useState<{
     checking: boolean;
@@ -367,6 +372,7 @@ export function PlaceOrderForm({
       shippingPincode: cleanPin,
       paymentMethod,
       tokenAmount: parsedToken,
+      ...(addressOnly ? {} : { orderSource }),
     });
   }
 
@@ -584,6 +590,23 @@ export function PlaceOrderForm({
           placeholder="Total Order Amount"
           className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-indigo-500"
         />
+      </div>
+
+      <div>
+        <label className="mb-1 block text-xs font-semibold text-slate-700">
+          Order Source *
+        </label>
+        <select
+          value={orderSource}
+          onChange={(e) => setOrderSource(e.target.value)}
+          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-indigo-500"
+        >
+          {LEAD_SOURCES.map((src) => (
+            <option key={src} value={src}>
+              {src}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div>

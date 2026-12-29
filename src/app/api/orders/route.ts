@@ -9,14 +9,17 @@ import {
   validatePincodeWithShiprocket,
 } from "@/lib/shiprocket";
 
-let confirmationRemarksEnsured = false;
+let orderColumnsEnsured = false;
 
 async function ensureConfirmationRemarksColumn() {
-  if (confirmationRemarksEnsured) return;
+  if (orderColumnsEnsured) return;
   await query(
     `ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "confirmationRemarks" TEXT`
   );
-  confirmationRemarksEnsured = true;
+  await query(
+    `ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "orderSource" TEXT`
+  );
+  orderColumnsEnsured = true;
 }
 
 export async function GET(request: Request) {
@@ -161,7 +164,6 @@ const manualOrderSchema = z.object({
     name: z.string().trim().min(1).max(120),
     phone: z.string().trim().regex(/^\d{10}$/, "Phone number must be 10 digits."),
     email: z.string().trim().email().max(254).optional().or(z.literal("")),
-    source: z.string().trim().max(80).optional(),
     disease: z.string().trim().max(1000).optional(),
     notes: z.string().trim().max(1000).optional(),
   }),
@@ -184,6 +186,7 @@ const manualOrderSchema = z.object({
     shippingPincode: z.string().trim().max(16).optional(),
     paymentMethod: z.enum(["COD", "PREPAID"]).optional(),
     tokenAmount: z.number().min(0).max(10_000_000).optional(),
+    orderSource: z.string().trim().max(80).optional(),
   }),
 });
 
@@ -256,6 +259,7 @@ export async function POST(request: Request) {
     .join(" + ");
 
   try {
+    await ensureConfirmationRemarksColumn();
     const created = await withTransaction(async (tx) => {
       const leadId = generateId();
       const orderId = generateId();
@@ -264,12 +268,9 @@ export async function POST(request: Request) {
         `INSERT INTO "Lead" (
            "id", "source", "name", "phone", "email", "city", "disease", "notes",
            "status", "assignedAgentId", "assignedAt", "receivedAt", "createdAt", "updatedAt"
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ORDER_SUBMITTED', $9, NOW(), NOW(), NOW(), NOW())`,
+         ) VALUES ($1, 'MANUAL', $2, $3, $4, $5, $6, $7, 'ORDER_SUBMITTED', $8, NOW(), NOW(), NOW(), NOW())`,
         [
           leadId,
-          auth.user.role === "AGENT" || auth.user.role === "ADMIN"
-            ? lead.source?.trim() || "MANUAL"
-            : "MANUAL",
           lead.name.trim(),
           lead.phone.trim(),
           lead.email ? lead.email.trim() : null,
@@ -284,8 +285,8 @@ export async function POST(request: Request) {
         `INSERT INTO "Order" (
            "id", "leadId", "agentId", "productName", "quantity", "totalAmount",
            "shippingAddress", "shippingArea", "shippingCity", "shippingState", "shippingPincode",
-           "paymentMethod", "tokenAmount", "status", "createdAt", "updatedAt"
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'PENDING_CONFIRMATION', NOW(), NOW())`,
+           "paymentMethod", "tokenAmount", "orderSource", "status", "createdAt", "updatedAt"
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'PENDING_CONFIRMATION', NOW(), NOW())`,
         [
           orderId,
           leadId,
@@ -300,6 +301,7 @@ export async function POST(request: Request) {
           rawPin,
           paymentMethod,
           tokenAmount,
+          order.orderSource?.trim() || null,
         ]
       );
 

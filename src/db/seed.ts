@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS "Order" (
   "shipmentStatus" TEXT,
   "managerNotes" TEXT,
   "confirmationRemarks" TEXT,
+  "orderSource" TEXT,
   "confirmedAt" TIMESTAMPTZ,
   "dispatchedAt" TIMESTAMPTZ,
   "deliveredAt" TIMESTAMPTZ,
@@ -110,6 +111,7 @@ ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "rtoAt" TIMESTAMPTZ;
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "paymentMethod" TEXT NOT NULL DEFAULT 'COD';
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "tokenAmount" DOUBLE PRECISION NOT NULL DEFAULT 0;
 ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "confirmationRemarks" TEXT;
+ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "orderSource" TEXT;
 ALTER TABLE "Order" DROP CONSTRAINT IF EXISTS "Order_leadId_key";
 DROP INDEX IF EXISTS "Order_leadId_key";
 CREATE INDEX IF NOT EXISTS "Order_leadId_idx" ON "Order"("leadId");

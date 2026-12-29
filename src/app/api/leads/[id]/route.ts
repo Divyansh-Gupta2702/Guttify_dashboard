@@ -48,6 +48,7 @@ async function fetchLeadWithDetails(
               'shippingPincode', o."shippingPincode",
               'paymentMethod', o."paymentMethod",
               'tokenAmount', o."tokenAmount",
+              'orderSource', o."orderSource",
               'status', o."status",
               'courierName', o."courierName",
               'trackingNumber', o."trackingNumber",
@@ -135,7 +136,6 @@ const orderItemSchema = z.object({
 
 const patchLeadSchema = z.object({
   status: z.enum(LEAD_STATUSES).optional(),
-  source: z.string().trim().max(80).optional(),
   callbackAt: z.string().max(64).nullable().optional(),
   callNotes: z.string().max(1000).optional(),
   newOrder: z.boolean().optional(),
@@ -154,6 +154,7 @@ const patchLeadSchema = z.object({
       shippingPincode: z.string().trim().max(12).optional(),
       paymentMethod: z.enum(["COD", "PREPAID"]).optional(),
       tokenAmount: z.number().min(0).max(10_000_000).optional(),
+      orderSource: z.string().trim().max(80).optional(),
     })
     .refine(
       (val) => Boolean(val.items?.length || val.productName),
@@ -228,7 +229,7 @@ export async function PATCH(
     );
   }
 
-  const { status, source, callbackAt, callNotes, assignedAgentId, order, newOrder } = parsed.data;
+  const { status, callbackAt, callNotes, assignedAgentId, order, newOrder } = parsed.data;
 
   const targetOrder = parsed.data.orderId
     ? await queryOne<{ id: string; status: string }>(
@@ -377,13 +378,6 @@ export async function PATCH(
         }
       }
 
-      if (source !== undefined && source.trim().length > 0) {
-        if (auth.user.role !== "AGENT" && auth.user.role !== "ADMIN") {
-          throw new Error("Only calling agents or admins can update lead source.");
-        }
-        updateData.source = source.trim();
-      }
-
       if (assignedAgentId !== undefined) {
         updateData.assignedAgentId = assignedAgentId;
         updateData.assignedAt = assignedAgentId ? new Date() : null;
@@ -480,18 +474,22 @@ export async function PATCH(
         if (tokenAmount > finalAmount) {
           throw new Error("Token money cannot exceed the final order amount.");
         }
+        await tx.query(
+          `ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "orderSource" TEXT`
+        );
+        const orderSource = order.orderSource?.trim() || null;
         const savedOrderRes = newOrder || !targetOrder
           ? await tx.query<{ id: string }>(
               `INSERT INTO "Order" (
                  "id", "leadId", "agentId", "productName", "quantity", "totalAmount",
-                 "shippingAddress", "shippingArea", "shippingCity", "shippingState", "shippingPincode", "paymentMethod", "tokenAmount",
+                 "shippingAddress", "shippingArea", "shippingCity", "shippingState", "shippingPincode", "paymentMethod", "tokenAmount", "orderSource",
                  "status", "createdAt", "updatedAt"
-               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'PENDING_CONFIRMATION', NOW(), NOW())
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'PENDING_CONFIRMATION', NOW(), NOW())
                RETURNING "id"`,
               [
                 generateId(), id, orderAgentId, summaryProductName, totalQuantity,
                 finalAmount, order.shippingAddress.trim(), order.shippingArea?.trim() || null,
-                order.shippingCity?.trim() || null, order.shippingState?.trim() || null, validatedPincode, paymentMethod, tokenAmount,
+                order.shippingCity?.trim() || null, order.shippingState?.trim() || null, validatedPincode, paymentMethod, tokenAmount, orderSource,
               ]
             )
           : await tx.query<{ id: string }>(
@@ -499,6 +497,7 @@ export async function PATCH(
                SET "productName" = $1, "quantity" = $2, "totalAmount" = $3,
                    "shippingAddress" = $4, "shippingArea" = $5, "shippingCity" = $6,
                    "shippingState" = $7, "shippingPincode" = $8, "paymentMethod" = $9, "tokenAmount" = $10,
+                   "orderSource" = COALESCE($14, "orderSource"),
                    "status" = CASE WHEN $11::boolean THEN 'PENDING_CONFIRMATION' ELSE "status" END,
                    "agentId" = CASE WHEN $11::boolean THEN $12 ELSE "agentId" END,
                    "managerId" = CASE WHEN $11::boolean THEN NULL ELSE "managerId" END,
@@ -525,6 +524,7 @@ export async function PATCH(
                 isReorder,
                 orderAgentId,
                 targetOrder.id,
+                orderSource,
               ]
             );
         const savedOrderId = savedOrderRes.rows[0].id;

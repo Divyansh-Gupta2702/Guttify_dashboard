@@ -48,6 +48,7 @@ interface OrderRecord {
   shippingPincode?: string | null;
   paymentMethod?: string | null;
   tokenAmount?: number | null;
+  orderSource?: string | null;
   status: string;
   courierName: string | null;
   trackingNumber?: string | null;
@@ -582,6 +583,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
           shippingPincode: payload.shippingPincode,
           paymentMethod: payload.paymentMethod,
           tokenAmount: payload.tokenAmount,
+          orderSource: payload.orderSource,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -896,6 +898,11 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 </span>
                 <span className="text-xs text-slate-500">{order.lead.phone}</span>
                 <OrderStatusBadge status={order.status} />
+                {order.orderSource && (
+                  <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+                    {order.orderSource}
+                  </span>
+                )}
               </div>
 
               {order.items && order.items.length > 0 ? (
@@ -1492,6 +1499,7 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 paymentMethod:
                   editingOrder.paymentMethod === "PREPAID" ? "PREPAID" : "COD",
                 tokenAmount: Number(editingOrder.tokenAmount) || 0,
+                orderSource: editingOrder.orderSource ?? undefined,
               }}
             />
           </div>
