@@ -68,6 +68,8 @@ export const LEAD_SOURCES = [
   "Website",
   "Website Repeat",
   "Website RTO",
+  "Repeat",
+  "RTO",
   "Add to Cart",
   "Dialer",
   "Live",
