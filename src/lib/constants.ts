@@ -33,6 +33,7 @@ export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
 export const ORDER_STATUSES = [
   "PENDING_CONFIRMATION",
+  "ON_HOLD",
   "CONFIRMED",
   "DISPATCHED",
   "CANCELLED",
@@ -57,10 +58,24 @@ export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   PENDING_CONFIRMATION: "Pending Confirmation",
+  ON_HOLD: "On Hold",
   CONFIRMED: "Confirmed",
   DISPATCHED: "Dispatched",
   CANCELLED: "Cancelled",
 };
+
+export const LEAD_SOURCES = [
+  "Website",
+  "Website Repeat",
+  "Website RTO",
+  "Add to Cart",
+  "Dialer",
+  "Live",
+  "Reference",
+  "Incoming",
+] as const;
+
+export type LeadSourceOption = (typeof LEAD_SOURCES)[number];
 
 export const SESSION_COOKIE_NAME = "guttify_dashboard_session";
 

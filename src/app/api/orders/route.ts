@@ -9,9 +9,20 @@ import {
   validatePincodeWithShiprocket,
 } from "@/lib/shiprocket";
 
+let confirmationRemarksEnsured = false;
+
+async function ensureConfirmationRemarksColumn() {
+  if (confirmationRemarksEnsured) return;
+  await query(
+    `ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "confirmationRemarks" TEXT`
+  );
+  confirmationRemarksEnsured = true;
+}
+
 export async function GET(request: Request) {
   const auth = await requireSession();
   if (auth.errorResponse) return auth.errorResponse;
+  await ensureConfirmationRemarksColumn();
 
   const { searchParams } = new URL(request.url);
   const status = searchParams.get("status");
@@ -150,6 +161,7 @@ const manualOrderSchema = z.object({
     name: z.string().trim().min(1).max(120),
     phone: z.string().trim().regex(/^\d{10}$/, "Phone number must be 10 digits."),
     email: z.string().trim().email().max(254).optional().or(z.literal("")),
+    source: z.string().trim().max(80).optional(),
     disease: z.string().trim().max(1000).optional(),
     notes: z.string().trim().max(1000).optional(),
   }),
@@ -252,9 +264,12 @@ export async function POST(request: Request) {
         `INSERT INTO "Lead" (
            "id", "source", "name", "phone", "email", "city", "disease", "notes",
            "status", "assignedAgentId", "assignedAt", "receivedAt", "createdAt", "updatedAt"
-         ) VALUES ($1, 'MANUAL', $2, $3, $4, $5, $6, $7, 'ORDER_SUBMITTED', $8, NOW(), NOW(), NOW(), NOW())`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ORDER_SUBMITTED', $9, NOW(), NOW(), NOW(), NOW())`,
         [
           leadId,
+          auth.user.role === "AGENT" || auth.user.role === "ADMIN"
+            ? lead.source?.trim() || "MANUAL"
+            : "MANUAL",
           lead.name.trim(),
           lead.phone.trim(),
           lead.email ? lead.email.trim() : null,

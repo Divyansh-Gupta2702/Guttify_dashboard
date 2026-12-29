@@ -135,6 +135,7 @@ const orderItemSchema = z.object({
 
 const patchLeadSchema = z.object({
   status: z.enum(LEAD_STATUSES).optional(),
+  source: z.string().trim().max(80).optional(),
   callbackAt: z.string().max(64).nullable().optional(),
   callNotes: z.string().max(1000).optional(),
   newOrder: z.boolean().optional(),
@@ -227,7 +228,7 @@ export async function PATCH(
     );
   }
 
-  const { status, callbackAt, callNotes, assignedAgentId, order, newOrder } = parsed.data;
+  const { status, source, callbackAt, callNotes, assignedAgentId, order, newOrder } = parsed.data;
 
   const targetOrder = parsed.data.orderId
     ? await queryOne<{ id: string; status: string }>(
@@ -374,6 +375,13 @@ export async function PATCH(
         if (!parsedCb || !Number.isNaN(parsedCb.getTime())) {
           updateData.callbackAt = parsedCb;
         }
+      }
+
+      if (source !== undefined && source.trim().length > 0) {
+        if (auth.user.role !== "AGENT" && auth.user.role !== "ADMIN") {
+          throw new Error("Only calling agents or admins can update lead source.");
+        }
+        updateData.source = source.trim();
       }
 
       if (assignedAgentId !== undefined) {

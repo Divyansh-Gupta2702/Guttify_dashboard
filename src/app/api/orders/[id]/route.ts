@@ -24,13 +24,32 @@ const orderActionSchema = z.object({
     "DISPATCH",
     "UPDATE_DISPATCH",
     "CANCEL",
+    "HOLD",
     "UPDATE_SHIPMENT",
     "UPDATE_ADDRESS",
+    "UPDATE_ORDER_DETAILS",
+    "UPDATE_CONFIRMATION_REMARKS",
   ]),
   shipmentStatus: z.enum(SHIPMENT_STATUSES).optional(),
   courierName: z.string().trim().max(120).optional(),
   trackingNumber: z.string().trim().max(120).optional(),
   managerNotes: z.string().trim().max(1000).optional(),
+  confirmationRemarks: z.string().trim().max(1000).optional(),
+  leadName: z.string().trim().min(1).max(120).optional(),
+  leadPhone: z.string().trim().min(3).max(32).optional(),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().optional(),
+        productName: z.string().trim().min(1).max(200),
+        quantity: z.number().int().min(1).max(500),
+        unitPrice: z.number().min(0).max(1_000_000),
+      })
+    )
+    .optional(),
+  totalAmount: z.number().positive().max(10_000_000).optional(),
+  paymentMethod: z.enum(["COD", "PREPAID"]).optional(),
+  tokenAmount: z.number().min(0).max(10_000_000).optional(),
   shippingAddress: z.string().trim().min(2).max(500).optional(),
   shippingArea: z.string().trim().max(120).optional(),
   shippingCity: z.string().trim().max(120).optional(),
@@ -74,17 +93,23 @@ export async function PATCH(
   ]);
   if (auth.errorResponse) return auth.errorResponse;
 
+  await query(
+    `ALTER TABLE "Order" ADD COLUMN IF NOT EXISTS "confirmationRemarks" TEXT`
+  );
+
   const { id } = await context.params;
   const existing = await queryOne<{
     id: string;
+    leadId: string;
     status: string;
     shipmentStatus: string | null;
     courierName: string | null;
     trackingNumber: string | null;
     confirmedAt: Date | null;
     managerNotes: string | null;
+    confirmationRemarks: string | null;
   }>(
-    `SELECT "id", "status", "shipmentStatus", "courierName", "trackingNumber", "confirmedAt", "managerNotes" FROM "Order" WHERE "id" = $1`,
+    `SELECT "id", "leadId", "status", "shipmentStatus", "courierName", "trackingNumber", "confirmedAt", "managerNotes", "confirmationRemarks" FROM "Order" WHERE "id" = $1`,
     [id]
   );
   if (!existing) {
@@ -105,6 +130,12 @@ export async function PATCH(
     courierName,
     trackingNumber,
     managerNotes,
+    confirmationRemarks,
+    leadName,
+    leadPhone,
+    items,
+    paymentMethod,
+    tokenAmount,
     shippingAddress,
     shippingArea,
     shippingCity,
@@ -118,7 +149,10 @@ export async function PATCH(
     (role === "CONFIRMATION_EXECUTIVE" &&
       (action === "CONFIRM" ||
         action === "CANCEL" ||
-        action === "UPDATE_ADDRESS")) ||
+        action === "HOLD" ||
+        action === "UPDATE_ADDRESS" ||
+        action === "UPDATE_ORDER_DETAILS" ||
+        action === "UPDATE_CONFIRMATION_REMARKS")) ||
     (role === "DISPATCH_EXECUTIVE" &&
       (action === "DISPATCH" || action === "UPDATE_DISPATCH")) ||
     (role === "LOGISTICS_EXECUTIVE" && action === "UPDATE_SHIPMENT");
@@ -132,6 +166,244 @@ export async function PATCH(
 
   const now = new Date();
 
+  if (action === "HOLD") {
+    if (
+      existing.status === "DISPATCHED" ||
+      existing.status === "CANCELLED" ||
+      existing.status === "ON_HOLD"
+    ) {
+      return NextResponse.json(
+        { error: `Cannot put an order in ${existing.status} state on hold.` },
+        { status: 400 }
+      );
+    }
+    const nextRemarks =
+      confirmationRemarks !== undefined
+        ? confirmationRemarks.trim() || null
+        : existing.confirmationRemarks;
+    await query(
+      `UPDATE "Order"
+       SET "status" = 'ON_HOLD', "managerId" = $1, "confirmationRemarks" = $2, "updatedAt" = $3
+       WHERE "id" = $4`,
+      [auth.user.userId, nextRemarks, now, id]
+    );
+    await query(
+      `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+       VALUES ($1, $2, $3, $4, 'ON_HOLD', $5, $6)`,
+      [
+        generateId(),
+        id,
+        auth.user.userId,
+        auth.user.name,
+        confirmationRemarks?.trim() || null,
+        now,
+      ]
+    );
+    const order = await fetchOrderWithRelations(pool, id);
+    if (role === "CONFIRMATION_EXECUTIVE" && order) {
+      delete order.trackingNumber;
+      delete order.courierName;
+      delete order.logs;
+    }
+    emitRealtimeEvent("orders", "updated");
+    return NextResponse.json({ order });
+  }
+
+  if (action === "UPDATE_ORDER_DETAILS") {
+    if (existing.status === "DISPATCHED" || existing.status === "CANCELLED") {
+      return NextResponse.json(
+        { error: `Cannot edit order details in ${existing.status} state.` },
+        { status: 400 }
+      );
+    }
+    if (!items || items.length === 0) {
+      return NextResponse.json(
+        { error: "At least one product item is required." },
+        { status: 400 }
+      );
+    }
+    const cleanAddress = shippingAddress?.trim() || "";
+    if (cleanAddress.length < 2) {
+      return NextResponse.json(
+        { error: "Shipping address is required (at least 2 characters)." },
+        { status: 400 }
+      );
+    }
+    const rawPin =
+      shippingPincode?.trim() ||
+      cleanAddress.match(/\b[1-9][0-9]{5}\b/)?.[0] ||
+      "";
+    let validatedPincode: string | null = null;
+    if (rawPin) {
+      if (!isValidIndianPincodeFormat(rawPin)) {
+        return NextResponse.json(
+          { error: "Delivery pincode must be a valid 6-digit Indian pincode." },
+          { status: 400 }
+        );
+      }
+      const check = await validatePincodeWithShiprocket(rawPin);
+      if (check.configured && !check.valid) {
+        return NextResponse.json(
+          { error: check.message || "Invalid delivery pincode in Shiprocket." },
+          { status: 400 }
+        );
+      }
+      validatedPincode = rawPin;
+    }
+
+    const normalizedItems = items.map((item) => ({
+      productId: item.productId || null,
+      productName: item.productName.trim(),
+      quantity: item.quantity,
+      unitPrice: Number(item.unitPrice.toFixed(2)),
+      lineTotal: Number((item.quantity * item.unitPrice).toFixed(2)),
+    }));
+    const totalQuantity = normalizedItems.reduce((sum, i) => sum + i.quantity, 0);
+    const finalAmount = Number(
+      normalizedItems.reduce((sum, i) => sum + i.lineTotal, 0).toFixed(2)
+    );
+    if (finalAmount <= 0) {
+      return NextResponse.json(
+        { error: "Order total amount must be greater than 0." },
+        { status: 400 }
+      );
+    }
+    const nextPaymentMethod = paymentMethod === "PREPAID" ? "PREPAID" : "COD";
+    const nextTokenAmount =
+      nextPaymentMethod === "PREPAID"
+        ? 0
+        : Number((tokenAmount ?? 0).toFixed(2));
+    if (nextTokenAmount > finalAmount) {
+      return NextResponse.json(
+        { error: "Token money cannot exceed the final order amount." },
+        { status: 400 }
+      );
+    }
+    const summaryProductName = normalizedItems
+      .map((i) =>
+        i.quantity > 1 ? `${i.productName} (×${i.quantity})` : i.productName
+      )
+      .join(" + ");
+
+    const order = await withTransaction(async (tx) => {
+      if (leadName || leadPhone) {
+        const leadSets: string[] = [`"updatedAt" = $1`];
+        const leadParams: unknown[] = [now];
+        if (leadName) {
+          leadParams.push(leadName.trim());
+          leadSets.push(`"name" = $${leadParams.length}`);
+        }
+        if (leadPhone) {
+          leadParams.push(leadPhone.trim());
+          leadSets.push(`"phone" = $${leadParams.length}`);
+        }
+        if (shippingCity) {
+          leadParams.push(shippingCity.trim());
+          leadSets.push(`"city" = $${leadParams.length}`);
+        }
+        leadParams.push(existing.leadId);
+        await tx.query(
+          `UPDATE "Lead" SET ${leadSets.join(", ")} WHERE "id" = $${leadParams.length}`,
+          leadParams
+        );
+      }
+
+      await tx.query(
+        `UPDATE "Order"
+         SET "productName" = $1,
+             "quantity" = $2,
+             "totalAmount" = $3,
+             "shippingAddress" = $4,
+             "shippingArea" = $5,
+             "shippingCity" = $6,
+             "shippingState" = $7,
+             "shippingPincode" = $8,
+             "paymentMethod" = $9,
+             "tokenAmount" = $10,
+             "updatedAt" = $11
+         WHERE "id" = $12`,
+        [
+          summaryProductName,
+          totalQuantity,
+          finalAmount,
+          cleanAddress,
+          shippingArea?.trim() || null,
+          shippingCity?.trim() || null,
+          shippingState?.trim() || null,
+          validatedPincode,
+          nextPaymentMethod,
+          nextTokenAmount,
+          now,
+          id,
+        ]
+      );
+
+      await tx.query(`DELETE FROM "OrderItem" WHERE "orderId" = $1`, [id]);
+      for (const item of normalizedItems) {
+        await tx.query(
+          `INSERT INTO "OrderItem" ("id", "orderId", "productId", "productName", "quantity", "unitPrice", "lineTotal")
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            generateId(),
+            id,
+            item.productId,
+            item.productName,
+            item.quantity,
+            item.unitPrice,
+            item.lineTotal,
+          ]
+        );
+      }
+
+      await tx.query(
+        `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+         VALUES ($1, $2, $3, $4, 'ORDER_EDITED', $5, $6)`,
+        [
+          generateId(),
+          id,
+          auth.user.userId,
+          auth.user.name,
+          `${summaryProductName} • ₹${finalAmount}`,
+          now,
+        ]
+      );
+
+      return fetchOrderWithRelations(tx, id);
+    });
+
+    if (role === "CONFIRMATION_EXECUTIVE" && order) {
+      delete order.trackingNumber;
+      delete order.courierName;
+      delete order.logs;
+    }
+    emitRealtimeEvent("orders", "updated");
+    emitRealtimeEvent("leads", "updated");
+    return NextResponse.json({ order });
+  }
+
+  if (action === "UPDATE_CONFIRMATION_REMARKS") {
+    const nextRemarks = confirmationRemarks?.trim() || null;
+    await query(
+      `UPDATE "Order"
+       SET "confirmationRemarks" = $1, "updatedAt" = $2
+       WHERE "id" = $3`,
+      [nextRemarks, now, id]
+    );
+    await query(
+      `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+       VALUES ($1, $2, $3, $4, 'CONFIRMATION_REMARKS', $5, $6)`,
+      [generateId(), id, auth.user.userId, auth.user.name, nextRemarks, now]
+    );
+    const order = await fetchOrderWithRelations(pool, id);
+    if (role === "CONFIRMATION_EXECUTIVE" && order) {
+      delete order.trackingNumber;
+      delete order.courierName;
+      delete order.logs;
+    }
+    emitRealtimeEvent("orders", "updated");
+    return NextResponse.json({ order });
+  }
+
   if (action === "CONFIRM") {
     if (existing.status === "DISPATCHED" || existing.status === "CANCELLED") {
       return NextResponse.json(
@@ -139,16 +411,33 @@ export async function PATCH(
         { status: 400 }
       );
     }
+    const nextRemarks =
+      confirmationRemarks !== undefined
+        ? confirmationRemarks.trim() || null
+        : existing.confirmationRemarks;
     await query(
       `UPDATE "Order"
-       SET "status" = 'CONFIRMED', "managerId" = $1, "confirmedAt" = $2, "managerNotes" = $3, "updatedAt" = $2
-       WHERE "id" = $4`,
-      [auth.user.userId, now, managerNotes?.trim() || existing.managerNotes, id]
+       SET "status" = 'CONFIRMED', "managerId" = $1, "confirmedAt" = $2, "managerNotes" = $3, "confirmationRemarks" = $4, "updatedAt" = $2
+       WHERE "id" = $5`,
+      [
+        auth.user.userId,
+        now,
+        managerNotes?.trim() || existing.managerNotes,
+        nextRemarks,
+        id,
+      ]
     );
     await query(
       `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
        VALUES ($1, $2, $3, $4, 'CONFIRMED', $5, $6)`,
-      [generateId(), id, auth.user.userId, auth.user.name, managerNotes?.trim() || null, now]
+      [
+        generateId(),
+        id,
+        auth.user.userId,
+        auth.user.name,
+        confirmationRemarks?.trim() || managerNotes?.trim() || null,
+        now,
+      ]
     );
     const order = await fetchOrderWithRelations(pool, id);
     if (role === "CONFIRMATION_EXECUTIVE" && order) {
@@ -455,16 +744,31 @@ export async function PATCH(
   }
 
   const { order, assignedUnassignedCount } = await withTransaction(async (tx) => {
+    const nextRemarks =
+      confirmationRemarks !== undefined
+        ? confirmationRemarks.trim() || null
+        : existing.confirmationRemarks;
     await tx.query(
       `UPDATE "Order"
-       SET "status" = 'CANCELLED', "managerId" = $1, "managerNotes" = $2, "updatedAt" = NOW()
-       WHERE "id" = $3`,
-      [auth.user.userId, managerNotes?.trim() || existing.managerNotes, id]
+       SET "status" = 'CANCELLED', "managerId" = $1, "managerNotes" = $2, "confirmationRemarks" = $3, "updatedAt" = NOW()
+       WHERE "id" = $4`,
+      [
+        auth.user.userId,
+        managerNotes?.trim() || existing.managerNotes,
+        nextRemarks,
+        id,
+      ]
     );
     await tx.query(
       `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
        VALUES ($1, $2, $3, $4, 'CANCELLED', $5, NOW())`,
-      [generateId(), id, auth.user.userId, auth.user.name, managerNotes?.trim() || null]
+      [
+        generateId(),
+        id,
+        auth.user.userId,
+        auth.user.name,
+        confirmationRemarks?.trim() || managerNotes?.trim() || null,
+      ]
     );
     const updated = await fetchOrderWithRelations(tx, id);
     const { assignedCount } = await handleOrderDispatched(tx);

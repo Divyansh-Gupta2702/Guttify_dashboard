@@ -7,6 +7,7 @@ import {
   History,
   MapPin,
   PackageCheck,
+  PauseCircle,
   Pencil,
   Plus,
   Printer,
@@ -52,6 +53,7 @@ interface OrderRecord {
   trackingNumber?: string | null;
   shipmentStatus: string | null;
   managerNotes: string | null;
+  confirmationRemarks?: string | null;
   confirmedAt: string | null;
   dispatchedAt: string | null;
   createdAt: string;
@@ -298,6 +300,10 @@ function OrdersContent({ user }: { user: ClientUser }) {
   const [expandedLogOrderId, setExpandedLogOrderId] = useState<string | null>(null);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [bulkPrinting, setBulkPrinting] = useState(false);
+  const [remarksDrafts, setRemarksDrafts] = useState<Record<string, string>>({});
+  const [savingRemarksId, setSavingRemarksId] = useState<string | null>(null);
+  const [editLeadName, setEditLeadName] = useState("");
+  const [editLeadPhone, setEditLeadPhone] = useState("");
 
   async function handleDownloadExcel() {
     const section: OrderExportSheetType =
@@ -423,19 +429,25 @@ function OrdersContent({ user }: { user: ClientUser }) {
 
   async function handleOrderAction(
     orderId: string,
-    action: "CONFIRM" | "CANCEL"
+    action: "CONFIRM" | "CANCEL" | "HOLD"
   ) {
     setBusy(true);
+    const draftRemarks = remarksDrafts[orderId];
     const res = await fetch(`/api/orders/${orderId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({
+        action,
+        ...(draftRemarks !== undefined ? { confirmationRemarks: draftRemarks } : {}),
+      }),
     });
     if (res.ok) {
       setToast(
         action === "CONFIRM"
           ? "Order confirmed! Ready for dispatch."
-          : "Order cancelled."
+          : action === "HOLD"
+            ? "Order put on hold."
+            : "Order cancelled."
       );
       await loadOrders();
     } else {
@@ -443,6 +455,32 @@ function OrdersContent({ user }: { user: ClientUser }) {
       setToast(json.error || "Order action failed.");
     }
     setBusy(false);
+  }
+
+  async function handleSaveConfirmationRemarks(orderId: string) {
+    setSavingRemarksId(orderId);
+    try {
+      const remarks = remarksDrafts[orderId] ?? "";
+      const res = await fetch(`/api/orders/${orderId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_CONFIRMATION_REMARKS",
+          confirmationRemarks: remarks,
+        }),
+      });
+      if (res.ok) {
+        setToast("Confirmation remarks saved.");
+        await loadOrders();
+      } else {
+        const json = await res.json().catch(() => ({}));
+        setToast(json.error || "Failed to save confirmation remarks.");
+      }
+    } catch {
+      setToast("Network error while saving confirmation remarks.");
+    } finally {
+      setSavingRemarksId(null);
+    }
   }
 
   async function openPlaceOrderModal() {
@@ -513,6 +551,46 @@ function OrdersContent({ user }: { user: ClientUser }) {
         await loadOrders();
       } else {
         setEditOrderError(json.error || "Failed to update shipping address.");
+      }
+      setBusy(false);
+      return;
+    }
+
+    if (
+      (user.role === "CONFIRMATION_EXECUTIVE" || user.role === "ADMIN") &&
+      !addingOrderForLead &&
+      !editingAddressOnly
+    ) {
+      if (editLeadName.trim().length < 1 || editLeadPhone.trim().length < 3) {
+        setEditOrderError("Customer name and phone number are required.");
+        setBusy(false);
+        return;
+      }
+      const res = await fetch(`/api/orders/${editingOrder.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_ORDER_DETAILS",
+          leadName: editLeadName.trim(),
+          leadPhone: editLeadPhone.trim(),
+          items: payload.items,
+          totalAmount: payload.totalAmount,
+          shippingAddress: payload.shippingAddress,
+          shippingArea: payload.shippingArea,
+          shippingCity: payload.shippingCity,
+          shippingState: payload.shippingState,
+          shippingPincode: payload.shippingPincode,
+          paymentMethod: payload.paymentMethod,
+          tokenAmount: payload.tokenAmount,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setEditingOrder(null);
+        setToast("Order & lead details updated!");
+        await loadOrders();
+      } else {
+        setEditOrderError(json.error || "Failed to update order details.");
       }
       setBusy(false);
       return;
@@ -911,6 +989,46 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 )}
               </div>
 
+              {order.confirmationRemarks && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-xs text-amber-950">
+                  <span className="font-semibold">Confirmation Remarks:</span>{" "}
+                  {order.confirmationRemarks}
+                </div>
+              )}
+
+              {(user.role === "CONFIRMATION_EXECUTIVE" ||
+                user.role === "ADMIN") &&
+                order.status !== "DISPATCHED" && (
+                  <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
+                    <input
+                      type="text"
+                      value={
+                        remarksDrafts[order.id] ??
+                        order.confirmationRemarks ??
+                        ""
+                      }
+                      onChange={(e) =>
+                        setRemarksDrafts((prev) => ({
+                          ...prev,
+                          [order.id]: e.target.value,
+                        }))
+                      }
+                      placeholder="Confirmation remarks (what happened with confirmation)..."
+                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:bg-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingRemarksId === order.id || busy}
+                      onClick={() => handleSaveConfirmationRemarks(order.id)}
+                      className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {savingRemarksId === order.id
+                        ? "Saving..."
+                        : "Save Remarks"}
+                    </button>
+                  </div>
+                )}
+
               {user.role !== "AGENT" &&
                 user.role !== "CONFIRMATION_EXECUTIVE" &&
                 order.logs &&
@@ -1022,25 +1140,42 @@ function OrdersContent({ user }: { user: ClientUser }) {
                         disabled={busy}
                         onClick={() => {
                           setAddingOrderForLead(false);
-                          setEditingAddressOnly(true);
+                          setEditingAddressOnly(false);
                           setEditOrderError(null);
+                          setEditLeadName(order.lead.name);
+                          setEditLeadPhone(order.lead.phone);
                           setEditingOrder(order);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
                       >
-                        <MapPin className="h-3.5 w-3.5" /> Edit Address
+                        <Pencil className="h-3.5 w-3.5" /> Edit Order
                       </button>
                     )}
 
                   {(user.role === "ADMIN" ||
                     user.role === "CONFIRMATION_EXECUTIVE") &&
-                    order.status === "PENDING_CONFIRMATION" && (
+                    (order.status === "PENDING_CONFIRMATION" ||
+                      order.status === "ON_HOLD") && (
                       <button
                         disabled={busy}
                         onClick={() => handleOrderAction(order.id, "CONFIRM")}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                       >
                         <Check className="h-3.5 w-3.5" /> Confirm Order
+                      </button>
+                    )}
+
+                  {(user.role === "ADMIN" ||
+                    user.role === "CONFIRMATION_EXECUTIVE") &&
+                    order.status !== "DISPATCHED" &&
+                    order.status !== "CANCELLED" &&
+                    order.status !== "ON_HOLD" && (
+                      <button
+                        disabled={busy}
+                        onClick={() => handleOrderAction(order.id, "HOLD")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-semibold text-orange-700 hover:bg-orange-100 disabled:opacity-50"
+                      >
+                        <PauseCircle className="h-3.5 w-3.5" /> Hold Order
                       </button>
                     )}
 
@@ -1273,6 +1408,42 @@ function OrdersContent({ user }: { user: ClientUser }) {
                 {editOrderError}
               </div>
             )}
+
+            {(user.role === "CONFIRMATION_EXECUTIVE" || user.role === "ADMIN") &&
+              !editingAddressOnly &&
+              !addingOrderForLead && (
+                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                  <div className="text-xs font-bold tracking-wide text-slate-700 uppercase">
+                    Lead Details
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        Customer Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editLeadName}
+                        onChange={(e) => setEditLeadName(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                        Phone Number *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editLeadPhone}
+                        onChange={(e) => setEditLeadPhone(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
             <PlaceOrderForm
               key={
