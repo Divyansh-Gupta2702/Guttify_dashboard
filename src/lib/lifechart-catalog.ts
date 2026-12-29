@@ -1,185 +1,110 @@
 export interface CatalogProductSeed {
   id: string;
+  code: string;
+  name: string;
   title: string;
   handle: string;
   productType: string | null;
   price: number;
 }
 
-export const LIFECHART_DEFAULT_PRODUCTS: CatalogProductSeed[] = [
-  {
-    id: "10047360532794",
-    title: "Expert Recommended Piles Plus Combo Severe Piles Relief",
-    handle: "piles-combos-4",
-    productType: "Combo Pack",
-    price: 1199,
-  },
-  {
-    id: "10047357321530",
-    title: "Expert Recommended Fatty Liver Plus Combo Severe Relief Combo (for Fatty Liver & High Cholesterol)",
-    handle: "liver-combos-3",
-    productType: "Combo Pack",
-    price: 1199,
-  },
-  {
-    id: "10047356109114",
-    title: "Expert Recommended Digestive Care Plus Combo Severe Digestive Relief",
-    handle: "digestion-combos-3",
-    productType: "Combo Pack",
-    price: 1199,
-  },
-  {
-    id: "10047353127226",
-    title: "Expert Recommended Gas Quick Relief Combo Severe Gas Relief",
-    handle: "gas-combos-3",
-    productType: "Combo Pack",
-    price: 899,
-  },
-  {
-    id: "10047347458362",
-    title: "Expert Recommended Acidity Relief Combo Severe Acidity Relief",
-    handle: "acidity-acid-reflux-combo-3",
-    productType: "Combo Pack",
-    price: 999,
-  },
-  {
-    id: "10044421570874",
-    title: "Digestion Care Syrup",
-    handle: "digestion-care-syrup",
-    productType: "Syrup",
-    price: 600,
-  },
-  {
-    id: "10044418556218",
-    title: "Piles Oil Spray",
-    handle: "piles-oil-spray",
-    productType: "Spray",
-    price: 399,
-  },
-  {
-    id: "10044416557370",
-    title: "Ulcer care Drops",
-    handle: "ulcer-care-drops",
-    productType: "Drops",
-    price: 599,
-  },
-  {
-    id: "10044367765818",
-    title: "Piles care Drops",
-    handle: "piles-care-drops",
-    productType: "Drops",
-    price: 599,
-  },
-  {
-    id: "10044366815546",
-    title: "Herbal Tea",
-    handle: "herbal-tea",
-    productType: "Herbal Tea",
-    price: 799,
-  },
-  {
-    id: "10044364063034",
-    title: "Detox Drops",
-    handle: "detox-drops",
-    productType: "Drops",
-    price: 599,
-  },
-  {
-    id: "10044363931962",
-    title: "Liver care drops",
-    handle: "liver-care-drops",
-    productType: "Drops",
-    price: 599,
-  },
-  {
-    id: "10044363440442",
-    title: "Constipation Drops",
-    handle: "constipation-drops",
-    productType: "Drops",
-    price: 599,
-  },
-  {
-    id: "10044361212218",
-    title: "Acidity drops",
-    handle: "acidity-drops",
-    productType: "Drops",
-    price: 599,
-  },
-  {
-    id: "10039560569146",
-    title: "Expert Recommended Gas Quick Relief Combo Mild Gas Relief",
-    handle: "gas-combos",
-    productType: "Combo Pack",
-    price: 749,
-  },
-  {
-    id: "10039560503610",
-    title: "Expert Recommended Acidity Relief Combo Mild Acidity Relief",
-    handle: "acidity-acid-reflux",
-    productType: "Combo Pack",
-    price: 799,
-  },
-  {
-    id: "10039560372538",
-    title: "Expert Recommended Digestive Care Plus Combo Mild Digestive Relief",
-    handle: "digestion-combos",
-    productType: "Combo Pack",
-    price: 799,
-  },
-  {
-    id: "10039560339770",
-    title: "Expert Recommended Fatty Liver Plus Combo Moderate Relief Combo",
-    handle: "liver-combos",
-    productType: "Combo Pack",
-    price: 749,
-  },
-  {
-    id: "10039560274234",
-    title: "Expert Recommended Piles Plus Combo Moderate Piles Relief",
-    handle: "piles-combos",
-    productType: "Combo Pack",
-    price: 899,
-  },
-  {
-    id: "8969527099706",
-    title: "Liv Amrit Syrup",
-    handle: "livamrit-syrup-by-lifechart-ayurveda",
-    productType: "Syrup",
-    price: 499,
-  },
-  {
-    id: "8886898753850",
-    title: "Acidity Care Syrup",
-    handle: "acidity-care-by-lifechart-ayurveda-instant-relief-ficci-lab-tested",
-    productType: "Syrup",
-    price: 499,
-  },
-  {
-    id: "8485851365690",
-    title: "Piles Care Capsules",
-    handle: "lifechart-ayurveda-piles-care",
-    productType: "Vegan Capsules",
-    price: 999,
-  },
-  {
-    id: "8148823933242",
-    title: "Gas Gul",
-    handle: "gas-gul-by-lifechart-ayurveda-all-in-one-liver-health-natural-medicine-60-capsules",
-    productType: "Herbal powder",
-    price: 249,
-  },
-  {
-    id: "8139061363002",
-    title: "Liver Care Capsules",
-    handle: "liver-care-by-lifechart-ayurveda-all-in-one-liver-health-natural-medicine-60-capsules",
-    productType: "Vegan Capsules",
-    price: 999,
-  },
-  {
-    id: "8139060183354",
-    title: "Stomach Care Granules",
-    handle: "stomach-care-by-lifechart-ayurveda-ayurvedic-solution-for-digestion-gas-acidity-60-capsules",
-    productType: "Herbal powder",
-    price: 899,
-  },
+const RAW_COMPANY_PRODUCTS: Array<{ code: string; name: string }> = [
+  { code: "SC", name: "Stomach Care Granules" },
+  { code: "GG", name: "Gas Gul" },
+  { code: "LC", name: "Liver Care Capsules" },
+  { code: "P(N)", name: "Piles Care Capsules" },
+  { code: "LA", name: "Liv Amrit Syrup" },
+  { code: "DD", name: "Digestion Care Syrup" },
+  { code: "AC", name: "Acidity Care Syrup" },
+  { code: "HT", name: "Herbal Tea" },
+  { code: "DDrop", name: "Detox Drops" },
+  { code: "ADrop", name: "Acidity drops" },
+  { code: "PDrop", name: "Piles care Drops" },
+  { code: "CDrop", name: "Constipation Drops" },
+  { code: "UDrop", name: "Ulcer care Drops" },
+  { code: "LDrop", name: "Liver care drops" },
+  { code: "PSpray", name: "Piles Oil Spray" },
+  { code: "LL", name: "Liver Lift - Orange" },
+  { code: "LLS", name: "Liver Lift - Strawberry" },
+  { code: "DB", name: "Digest Boost" },
+  { code: "AA", name: "Apple Active" },
+  { code: "PPO", name: "Piles Pure - Orange" },
+  { code: "PPC", name: "Piles Pure - Cola Blast" },
+  { code: "AE", name: "Acid Ease" },
+  { code: "GLB", name: "GloLux – GlutaGlow Skin Effervescent Tablets (Blueberry)" },
+  { code: "GLC", name: "GloLux – GlutaGlow Skin Effervescent Tablets (Cola Blast)" },
+  { code: "PSpray(N)", name: "Piloease Cooling Comfort Spray" },
+  { code: "Poo", name: "Guttify Poopie" },
+  { code: "DBS", name: "Digest Boost Syp" },
+  { code: "DC", name: "Digestive Cap" },
+  { code: "AES", name: "Acid Ease Syp" },
+  { code: "CM", name: "Chocolate Mix Berry" },
+  { code: "CO", name: "Chocolate Orange" },
+  { code: "CP", name: "Chocolate Peanut Butter" },
 ];
+
+export const LIFECHART_DEFAULT_PRODUCTS: CatalogProductSeed[] =
+  RAW_COMPANY_PRODUCTS.map(({ code, name }) => ({
+    id: `prod-${code.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+    code,
+    name,
+    title: `${code} - ${name}`,
+    handle: code,
+    productType: code,
+    price: 0,
+  }));
+
+const CODE_BY_LOWER_KEY = new Map<string, string>();
+for (const item of LIFECHART_DEFAULT_PRODUCTS) {
+  CODE_BY_LOWER_KEY.set(item.code.toLowerCase(), item.code);
+  CODE_BY_LOWER_KEY.set(item.name.toLowerCase(), item.code);
+  CODE_BY_LOWER_KEY.set(item.title.toLowerCase(), item.code);
+}
+
+const PRODUCT_NAME_ALIASES: Record<string, string> = {
+  "stomach care": "SC",
+  "liver care": "LC",
+  "piles care": "P(N)",
+  "liv amrit": "LA",
+  "digestive care": "DD",
+  "acidity care": "AC",
+  "detox drop": "DDrop",
+  "acidity relief drop": "ADrop",
+  "piles care drop": "PDrop",
+  "constipation drop": "CDrop",
+  "ulcer care drop": "UDrop",
+  "liver care drop": "LDrop",
+  "piles spray": "PSpray",
+  "liver lift(orange)": "LL",
+  "liver lift(strawberry)": "LLS",
+  "digestive boost": "DB",
+  "piles pure (orange)": "PPO",
+  "piles pure (cola)": "PPC",
+  "glolux (blueberry)": "GLB",
+  "glolux (cola)": "GLC",
+  "piloese": "PSpray(N)",
+  "poopie": "Poo",
+  "mix berry": "CM",
+  "peanut butter": "CP",
+};
+
+for (const [alias, code] of Object.entries(PRODUCT_NAME_ALIASES)) {
+  CODE_BY_LOWER_KEY.set(alias, code);
+}
+
+export function resolveProductCode(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return "";
+
+  const normalized = trimmed.replace(/^guttify:\s*/i, "").toLowerCase();
+  const direct = CODE_BY_LOWER_KEY.get(normalized);
+  if (direct) return direct;
+
+  const prefixMatch = trimmed.match(/^([^\s\-—(]+(?:\([^)]*\))?)\s*(?:-|—|\()/);
+  if (prefixMatch) {
+    const candidate = CODE_BY_LOWER_KEY.get(prefixMatch[1].trim().toLowerCase());
+    if (candidate) return candidate;
+  }
+
+  return trimmed;
+}

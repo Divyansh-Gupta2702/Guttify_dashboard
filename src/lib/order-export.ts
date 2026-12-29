@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { resolveProductCode } from "./lifechart-catalog";
 
 export type OrderExportSheetType =
   | "confirmation"
@@ -264,13 +265,12 @@ function buildOrderSlipCardHtml(order: OrderExportRecord): string {
   const medicineNames =
     order.items && order.items.length > 0
       ? order.items
-          .map((item) =>
-            item.quantity > 1
-              ? `${item.productName} (×${item.quantity})`
-              : item.productName
-          )
+          .map((item) => {
+            const code = resolveProductCode(item.productName);
+            return item.quantity > 1 ? `${code} (×${item.quantity})` : code;
+          })
           .join(", ")
-      : order.productName;
+      : resolveProductCode(order.productName);
 
   return `<div class="slip">
     <div class="section">

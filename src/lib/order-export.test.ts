@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
+import { LIFECHART_DEFAULT_PRODUCTS, resolveProductCode } from "./lifechart-catalog";
 import {
   buildOrderExcelRows,
   buildOrderSlipsPrintHtml,
@@ -218,7 +219,7 @@ describe("order-export", () => {
     });
   });
 
-  it("groups bulk print slips 2 per page", () => {
+  it("groups bulk print slips 2 per page and displays product codes", () => {
     const html = buildOrderSlipsPrintHtml(sampleOrders, {
       perPage: 2,
       title: "EOD Slips",
@@ -230,5 +231,16 @@ describe("order-export", () => {
     expect(html).toContain("Aarav Sharma");
     expect(html).toContain("Priya Sen");
     expect(html).toContain("Rohit Verma");
+    expect(html).toContain("LC (×2)");
+  });
+
+  it("includes exactly 32 company products and resolves codes for print slips", () => {
+    expect(LIFECHART_DEFAULT_PRODUCTS).toHaveLength(32);
+    expect(resolveProductCode("SC - STOMACH CARE")).toBe("SC");
+    expect(resolveProductCode("Mix Berry")).toBe("CM");
+    expect(resolveProductCode("Chocolate Orange")).toBe("CO");
+    expect(resolveProductCode("Peanut Butter")).toBe("CP");
+    expect(resolveProductCode("Piles Care Capsules")).toBe("P(N)");
+    expect(resolveProductCode("Piloease Cooling Comfort Spray")).toBe("PSpray(N)");
   });
 });

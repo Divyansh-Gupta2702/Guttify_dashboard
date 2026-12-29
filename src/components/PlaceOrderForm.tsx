@@ -375,7 +375,7 @@ export function PlaceOrderForm({
       {!addressOnly && (
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold tracking-wide text-indigo-950 uppercase">
-            Order Products (LifeChart Ayurveda)
+            Order Products
           </span>
           <button
             type="button"
@@ -465,7 +465,7 @@ export function PlaceOrderForm({
                       selectSuggestion(row.key, suggestions[highlightIdx]);
                     }
                   }}
-                  placeholder="Type product name (e.g. Piles, Liver, Acidity, Gas, Tea)..."
+                  placeholder="Type product code or name (e.g. SC, GG, CM, Stomach Care)..."
                   className="w-full rounded-lg border border-slate-200 py-2 pr-3 pl-8 text-xs font-medium text-slate-900 outline-none focus:border-indigo-500"
                 />
 
