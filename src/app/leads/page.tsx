@@ -141,6 +141,15 @@ function LeadsContent({ user }: { user: ClientUser }) {
   const [newCampaign, setNewCampaign] = useState("");
   const [toast, setToast] = useState<string | null>(null);
 
+  // Manual order modal (for agents including paused agents)
+  const [showManualOrderModal, setShowManualOrderModal] = useState(false);
+  const [manualLeadName, setManualLeadName] = useState("");
+  const [manualLeadPhone, setManualLeadPhone] = useState("");
+  const [manualLeadEmail, setManualLeadEmail] = useState("");
+  const [manualLeadDisease, setManualLeadDisease] = useState("");
+  const [manualOrderError, setManualOrderError] = useState<string | null>(null);
+  const [submittingManualOrder, setSubmittingManualOrder] = useState(false);
+
   const loadLeads = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
@@ -244,7 +253,51 @@ function LeadsContent({ user }: { user: ClientUser }) {
       }
     };
     window.addEventListener("guttify:open-lead", handleOpenLeadEvent);
-    return () => {
+    async function handlePunchManualOrder(payload: PlaceOrderPayload) {
+    setManualOrderError(null);
+    if (manualLeadName.trim().length < 1 || !/^\d{10}$/.test(manualLeadPhone.trim())) {
+      setManualOrderError(
+        "Customer name and a valid 10-digit mobile number are required."
+      );
+      return;
+    }
+
+    setSubmittingManualOrder(true);
+    try {
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lead: {
+            name: manualLeadName.trim(),
+            phone: manualLeadPhone.trim(),
+            email: manualLeadEmail.trim(),
+            disease: manualLeadDisease.trim(),
+          },
+          order: payload,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setManualOrderError(json.error || "Failed to punch manual order.");
+        return;
+      }
+
+      setShowManualOrderModal(false);
+      setManualLeadName("");
+      setManualLeadPhone("");
+      setManualLeadEmail("");
+      setManualLeadDisease("");
+      setToast("Manual order punched and sent to manager.");
+      await loadLeads();
+    } catch {
+      setManualOrderError("Network error while punching manual order.");
+    } finally {
+      setSubmittingManualOrder(false);
+    }
+  }
+
+  return () => {
       window.removeEventListener("guttify:open-lead", handleOpenLeadEvent);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -368,6 +421,10 @@ function LeadsContent({ user }: { user: ClientUser }) {
 
   async function handleCreateManualLead(e: React.FormEvent) {
     e.preventDefault();
+    if (!/^\d{10}$/.test(newPhone.trim())) {
+      setToast("Mobile number must be exactly 10 digits.");
+      return;
+    }
     const res = await fetch("/api/leads", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -396,6 +453,50 @@ function LeadsContent({ user }: { user: ClientUser }) {
     }
   }
 
+  async function handlePunchManualOrder(payload: PlaceOrderPayload) {
+    setManualOrderError(null);
+    if (manualLeadName.trim().length < 1 || !/^\d{10}$/.test(manualLeadPhone.trim())) {
+      setManualOrderError(
+        "Customer name and a valid 10-digit mobile number are required."
+      );
+      return;
+    }
+
+    setSubmittingManualOrder(true);
+    try {
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lead: {
+            name: manualLeadName.trim(),
+            phone: manualLeadPhone.trim(),
+            email: manualLeadEmail.trim(),
+            disease: manualLeadDisease.trim(),
+          },
+          order: payload,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setManualOrderError(json.error || "Failed to punch manual order.");
+        return;
+      }
+
+      setShowManualOrderModal(false);
+      setManualLeadName("");
+      setManualLeadPhone("");
+      setManualLeadEmail("");
+      setManualLeadDisease("");
+      setToast("Manual order punched and sent to manager.");
+      await loadLeads();
+    } catch {
+      setManualOrderError("Network error while punching manual order.");
+    } finally {
+      setSubmittingManualOrder(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -412,14 +513,29 @@ function LeadsContent({ user }: { user: ClientUser }) {
           </p>
         </div>
 
-        {user.role === "ADMIN" && (
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add Lead
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          {(user.role === "AGENT" ||
+            user.role === "ADMIN" ||
+            user.role === "TEAM_LEAD") && (
+            <button
+              onClick={() => {
+                setManualOrderError(null);
+                setShowManualOrderModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> Punch Manual Order
+            </button>
+          )}
+          {user.role === "ADMIN" && (
+            <button
+              onClick={() => setShowAddModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Lead
+            </button>
+          )}
+        </div>
       </div>
 
       {toast && (
@@ -1185,11 +1301,16 @@ function LeadsContent({ user }: { user: ClientUser }) {
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
             />
             <input
-              type="text"
+              type="tel"
+              inputMode="numeric"
+              pattern="[0-9]{10}"
+              maxLength={10}
               required
               value={newPhone}
-              onChange={(e) => setNewPhone(e.target.value)}
-              placeholder="Phone Number *"
+              onChange={(e) =>
+                setNewPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
+              }
+              placeholder="10-digit Mobile Number *"
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
             />
             <input
@@ -1238,6 +1359,89 @@ function LeadsContent({ user }: { user: ClientUser }) {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Manual Punch Order Modal */}
+      {showManualOrderModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Punch Manual Order
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Type the customer lead details and submit an order directly to
+                  the manager.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowManualOrderModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {manualOrderError && (
+              <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                {manualOrderError}
+              </div>
+            )}
+
+            <div className="mb-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <div className="text-xs font-bold tracking-wide text-slate-700 uppercase">
+                Customer Lead Details
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <input
+                  type="text"
+                  required
+                  value={manualLeadName}
+                  onChange={(e) => setManualLeadName(e.target.value)}
+                  placeholder="Customer Name *"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  pattern="[0-9]{10}"
+                  maxLength={10}
+                  required
+                  value={manualLeadPhone}
+                  onChange={(e) =>
+                    setManualLeadPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
+                  }
+                  placeholder="10-digit Mobile Number *"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <input
+                  type="email"
+                  value={manualLeadEmail}
+                  onChange={(e) => setManualLeadEmail(e.target.value)}
+                  placeholder="Email (optional)"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                />
+                <input
+                  type="text"
+                  value={manualLeadDisease}
+                  onChange={(e) => setManualLeadDisease(e.target.value)}
+                  placeholder="Disease / Problem (optional)"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <PlaceOrderForm
+              onSubmit={handlePunchManualOrder}
+              submitting={submittingManualOrder}
+              submitLabel="Punch Order & Send to Manager"
+            />
+          </div>
         </div>
       )}
     </div>

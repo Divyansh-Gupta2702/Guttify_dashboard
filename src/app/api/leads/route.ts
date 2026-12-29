@@ -155,7 +155,7 @@ export async function GET(request: Request) {
 
 const createLeadSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  phone: z.string().trim().min(3).max(32),
+  phone: z.string().trim().regex(/^\d{10}$/, "Phone number must be 10 digits."),
   email: z.string().trim().email().max(254).optional().or(z.literal("")),
   campaignName: z.string().trim().max(200).optional(),
   formName: z.string().trim().max(200).optional(),
@@ -174,7 +174,7 @@ export async function POST(request: Request) {
   const parsed = createLeadSchema.safeParse(body.data);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Lead name and phone are required." },
+      { error: "Lead name and a valid 10-digit mobile number are required." },
       { status: 400 }
     );
   }

@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { requireSession } from "@/lib/auth";
-import { query, queryOne } from "@/lib/db";
+import { generateId, query, queryOne, withTransaction } from "@/lib/db";
+import { emitRealtimeEvent } from "@/lib/events";
+import { parseJsonBody } from "@/lib/http";
+import {
+  isValidIndianPincodeFormat,
+  validatePincodeWithShiprocket,
+} from "@/lib/shiprocket";
 
 export async function GET(request: Request) {
   const auth = await requireSession();
@@ -136,4 +143,194 @@ export async function GET(request: Request) {
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return NextResponse.json({ orders, total, page, pageSize, totalPages });
+}
+
+const manualOrderSchema = z.object({
+  lead: z.object({
+    name: z.string().trim().min(1).max(120),
+    phone: z.string().trim().regex(/^\d{10}$/, "Phone number must be 10 digits."),
+    email: z.string().trim().email().max(254).optional().or(z.literal("")),
+    disease: z.string().trim().max(1000).optional(),
+    notes: z.string().trim().max(1000).optional(),
+  }),
+  order: z.object({
+    items: z
+      .array(
+        z.object({
+          productId: z.string().optional(),
+          productName: z.string().trim().min(1).max(200),
+          quantity: z.number().int().min(1).max(500),
+          unitPrice: z.number().min(0).max(1_000_000),
+        })
+      )
+      .min(1),
+    totalAmount: z.number().positive().max(10_000_000),
+    shippingAddress: z.string().trim().min(2).max(1000),
+    shippingArea: z.string().trim().max(200).optional(),
+    shippingCity: z.string().trim().min(2).max(120).optional(),
+    shippingState: z.string().trim().min(2).max(120).optional(),
+    shippingPincode: z.string().trim().max(16).optional(),
+    paymentMethod: z.enum(["COD", "PREPAID"]).optional(),
+    tokenAmount: z.number().min(0).max(10_000_000).optional(),
+  }),
+});
+
+export async function POST(request: Request) {
+  const auth = await requireSession(["AGENT", "ADMIN", "TEAM_LEAD"]);
+  if (auth.errorResponse) return auth.errorResponse;
+
+  const body = await parseJsonBody(request);
+  if (body.errorResponse) return body.errorResponse;
+
+  const parsed = manualOrderSchema.safeParse(body.data);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Lead name, 10-digit mobile number, and valid order details are required." },
+      { status: 400 }
+    );
+  }
+
+  const { lead, order } = parsed.data;
+  const rawPin =
+    order.shippingPincode?.trim() ||
+    order.shippingAddress.match(/\b[1-9][0-9]{5}\b/)?.[0] ||
+    "";
+  if (!isValidIndianPincodeFormat(rawPin)) {
+    return NextResponse.json(
+      { error: "Delivery pincode must be a valid 6-digit Indian pincode." },
+      { status: 400 }
+    );
+  }
+  const pinCheck = await validatePincodeWithShiprocket(rawPin);
+  if (pinCheck.configured && !pinCheck.valid) {
+    return NextResponse.json(
+      { error: pinCheck.message || "Invalid delivery pincode in Shiprocket." },
+      { status: 400 }
+    );
+  }
+
+  const normalizedItems = order.items.map((item) => ({
+    productId: item.productId || null,
+    productName: item.productName.trim(),
+    quantity: item.quantity,
+    unitPrice: Number(item.unitPrice.toFixed(2)),
+    lineTotal: Number((item.quantity * item.unitPrice).toFixed(2)),
+  }));
+  const totalQuantity = normalizedItems.reduce((sum, i) => sum + i.quantity, 0);
+  const finalAmount = Number(
+    normalizedItems.reduce((sum, i) => sum + i.lineTotal, 0).toFixed(2)
+  );
+  if (finalAmount <= 0) {
+    return NextResponse.json(
+      { error: "Order total amount must be greater than 0." },
+      { status: 400 }
+    );
+  }
+
+  const paymentMethod = order.paymentMethod === "PREPAID" ? "PREPAID" : "COD";
+  const tokenAmount =
+    paymentMethod === "PREPAID"
+      ? 0
+      : Number((order.tokenAmount ?? 0).toFixed(2));
+  if (tokenAmount > finalAmount) {
+    return NextResponse.json(
+      { error: "Token money cannot exceed the final order amount." },
+      { status: 400 }
+    );
+  }
+
+  const summaryProductName = normalizedItems
+    .map((i) => (i.quantity > 1 ? `${i.productName} (×${i.quantity})` : i.productName))
+    .join(" + ");
+
+  try {
+    const created = await withTransaction(async (tx) => {
+      const leadId = generateId();
+      const orderId = generateId();
+
+      await tx.query(
+        `INSERT INTO "Lead" (
+           "id", "source", "name", "phone", "email", "city", "disease", "notes",
+           "status", "assignedAgentId", "assignedAt", "receivedAt", "createdAt", "updatedAt"
+         ) VALUES ($1, 'MANUAL', $2, $3, $4, $5, $6, $7, 'ORDER_SUBMITTED', $8, NOW(), NOW(), NOW(), NOW())`,
+        [
+          leadId,
+          lead.name.trim(),
+          lead.phone.trim(),
+          lead.email ? lead.email.trim() : null,
+          order.shippingCity?.trim() || null,
+          lead.disease?.trim() || null,
+          lead.notes?.trim() || null,
+          auth.user.userId,
+        ]
+      );
+
+      await tx.query(
+        `INSERT INTO "Order" (
+           "id", "leadId", "agentId", "productName", "quantity", "totalAmount",
+           "shippingAddress", "shippingArea", "shippingCity", "shippingState", "shippingPincode",
+           "paymentMethod", "tokenAmount", "status", "createdAt", "updatedAt"
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'PENDING_CONFIRMATION', NOW(), NOW())`,
+        [
+          orderId,
+          leadId,
+          auth.user.userId,
+          summaryProductName,
+          totalQuantity,
+          finalAmount,
+          order.shippingAddress.trim(),
+          order.shippingArea?.trim() || null,
+          order.shippingCity?.trim() || null,
+          order.shippingState?.trim() || null,
+          rawPin,
+          paymentMethod,
+          tokenAmount,
+        ]
+      );
+
+      for (const item of normalizedItems) {
+        await tx.query(
+          `INSERT INTO "OrderItem" ("id", "orderId", "productId", "productName", "quantity", "unitPrice", "lineTotal")
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            generateId(),
+            orderId,
+            item.productId,
+            item.productName,
+            item.quantity,
+            item.unitPrice,
+            item.lineTotal,
+          ]
+        );
+      }
+
+      await tx.query(
+        `INSERT INTO "OrderLog" ("id", "orderId", "actorId", "actorName", "action", "details", "createdAt")
+         VALUES ($1, $2, $3, $4, 'PLACED', $5, NOW())`,
+        [
+          generateId(),
+          orderId,
+          auth.user.userId,
+          auth.user.name,
+          `${summaryProductName} • ₹${finalAmount}`,
+        ]
+      );
+
+      return { id: orderId, leadId };
+    });
+
+    emitRealtimeEvent("leads", "created");
+    emitRealtimeEvent("orders", "created");
+
+    return NextResponse.json(created, { status: 201 });
+  } catch (err) {
+    console.error("Failed to punch manual order:", err);
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error ? err.message : "Failed to punch manual order.",
+      },
+      { status: 500 }
+    );
+  }
 }

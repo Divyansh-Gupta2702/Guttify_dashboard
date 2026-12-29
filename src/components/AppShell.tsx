@@ -276,7 +276,7 @@ export function AppShell({
         <div className="mx-auto max-w-7xl">
           {user.role === "AGENT" && user.pausedByManager && (
             <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-900">
-              Your account has been <strong>Paused by a Manager</strong>. Only a Manager can allow you back into the Round-Robin leads pool.
+              Your account has been <strong>Paused by a Manager</strong>. Only a Manager can allow you back into the Round-Robin leads pool, but you can still punch orders manually by typing lead details.
             </div>
           )}
           {user.role === "AGENT" && !user.pausedByManager && user.isActive === false && (
