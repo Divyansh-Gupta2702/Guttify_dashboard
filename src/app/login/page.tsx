@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
   Lock,
@@ -12,6 +14,54 @@ import {
   User,
   UserPlus,
 } from "lucide-react";
+
+function PasswordInput({
+  value,
+  onChange,
+  placeholder = "••••••••",
+  minLength,
+  required,
+  showLockIcon = true,
+  className,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  minLength?: number;
+  required?: boolean;
+  showLockIcon?: boolean;
+  className?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div className="relative">
+      {showLockIcon && (
+        <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+      )}
+      <input
+        type={visible ? "text" : "password"}
+        required={required}
+        minLength={minLength}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className={
+          className ??
+          `w-full rounded-lg border border-slate-300 py-2 pr-10 ${showLockIcon ? "pl-9" : "pl-3.5"} text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100`
+        }
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? "Hide password" : "Show password"}
+        className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-600"
+      >
+        {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -353,14 +403,14 @@ export default function LoginPage() {
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
                 Password (min 8 chars)
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={8}
                 value={setupPassword}
-                onChange={(e) => setSetupPassword(e.target.value)}
+                onChange={setSetupPassword}
                 placeholder="Choose a strong password"
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                showLockIcon={false}
+                className="w-full rounded-lg border border-slate-300 py-2.5 pr-10 pl-3.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
             <button
@@ -498,17 +548,11 @@ export default function LoginPage() {
                   Forgot password?
                 </button>
               </div>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                  placeholder="••••••••"
-                />
-              </div>
+              <PasswordInput
+                required
+                value={password}
+                onChange={setPassword}
+              />
             </div>
 
             <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
@@ -581,18 +625,12 @@ export default function LoginPage() {
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                 Create Password (min 6 chars) *
               </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                  placeholder="••••••••"
-                />
-              </div>
+              <PasswordInput
+                required
+                minLength={6}
+                value={regPassword}
+                onChange={setRegPassword}
+              />
             </div>
 
             <button
@@ -668,18 +706,12 @@ export default function LoginPage() {
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     New Password (min 6 chars) *
                   </label>
-                  <div className="relative">
-                    <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={agentResetPassword}
-                      onChange={(e) => setAgentResetPassword(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                      placeholder="••••••••"
-                    />
-                  </div>
+                  <PasswordInput
+                    required
+                    minLength={6}
+                    value={agentResetPassword}
+                    onChange={setAgentResetPassword}
+                  />
                 </div>
 
                 <button
@@ -762,18 +794,12 @@ export default function LoginPage() {
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     New Password (min 6 chars) *
                   </label>
-                  <div className="relative">
-                    <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={managerNewPassword}
-                      onChange={(e) => setManagerNewPassword(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                      placeholder="••••••••"
-                    />
-                  </div>
+                  <PasswordInput
+                    required
+                    minLength={6}
+                    value={managerNewPassword}
+                    onChange={setManagerNewPassword}
+                  />
                 </div>
 
                 <button
