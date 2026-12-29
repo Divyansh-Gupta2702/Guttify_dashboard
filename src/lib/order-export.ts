@@ -377,16 +377,16 @@ export function buildOrderSlipsPrintHtml(
     @page { margin: 0; }
     body {
       font-family: Arial, Helvetica, sans-serif;
-      font-size: 14px;
-      line-height: 1.55;
+      font-size: 13px;
+      line-height: 1.45;
       color: #111827;
       margin: 0;
-      padding: 14mm;
+      padding: 10mm;
     }
     .slip {
-      max-width: 560px;
+      max-width: 380px;
       border: 1px solid #d1d5db;
-      padding: 20px 24px;
+      padding: 16px 18px;
     }
     .section { margin-bottom: 16px; }
     .section:last-child { margin-bottom: 0; }
@@ -443,6 +443,8 @@ export function buildOrderSlipsPrintHtml(
       break-after: auto;
     }
     .slip {
+      width: 105mm;
+      max-width: 100%;
       height: 134mm;
       border: 1px solid #d1d5db;
       padding: 12px 16px;
