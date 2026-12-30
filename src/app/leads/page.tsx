@@ -955,8 +955,8 @@ function LeadsContent({ user }: { user: ClientUser }) {
                       <div className="flex items-center gap-2">
                         <OrderStatusBadge status={selectedLead.order.status} />
                         {user.role === "AGENT" &&
-                          selectedLead.order.status !== "DISPATCHED" &&
-                          selectedLead.order.status !== "CANCELLED" && (
+                          (selectedLead.order.status === "PENDING_CONFIRMATION" ||
+                            selectedLead.order.status === "ON_HOLD") && (
                           <button
                             type="button"
                             onClick={() => setEditingOrder((v) => !v)}

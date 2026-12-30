@@ -318,6 +318,12 @@ export async function PATCH(
         { status: 400 }
       );
     }
+    if (targetOrder.status === "CONFIRMED") {
+      return NextResponse.json(
+        { error: "Cannot edit an order that has already been confirmed." },
+        { status: 400 }
+      );
+    }
     if (
       targetOrder.status !== "CANCELLED" &&
       auth.user.role !== "AGENT"
@@ -509,6 +515,10 @@ export async function PATCH(
                    "managerNotes" = CASE WHEN $11::boolean THEN NULL ELSE "managerNotes" END,
                    "updatedAt" = NOW()
                WHERE "id" = $13
+                 AND (
+                   ($11::boolean AND "status" = 'CANCELLED')
+                   OR (NOT $11::boolean AND "status" IN ('PENDING_CONFIRMATION', 'ON_HOLD'))
+                 )
                RETURNING "id"`,
               [
                 summaryProductName,
@@ -527,6 +537,11 @@ export async function PATCH(
                 orderSource,
               ]
             );
+        if (savedOrderRes.rows.length === 0) {
+          throw new Error(
+            "Order status changed concurrently and can no longer be edited."
+          );
+        }
         const savedOrderId = savedOrderRes.rows[0].id;
 
         const orderAction =

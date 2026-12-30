@@ -1087,8 +1087,8 @@ function OrdersContent({ user }: { user: ClientUser }) {
 
             <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
               {user.role === "AGENT" &&
-                order.status !== "DISPATCHED" &&
-                order.status !== "CANCELLED" && (
+                (order.status === "PENDING_CONFIRMATION" ||
+                  order.status === "ON_HOLD") && (
                 <button
                   disabled={busy}
                   onClick={() => {
